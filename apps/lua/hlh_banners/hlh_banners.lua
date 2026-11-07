@@ -362,7 +362,7 @@ safe(function()
   end)
 end)
 
-local delta, deltaAt = nil, -1e9   -- what the script last sent for the delta window, and when
+local delta, deltaAt, deltaDrawnAt = nil, -1e9, -1e9   -- what the script last sent for the delta window, and when
 safe(function()
   ac.onSharedEvent(KEY_DELTA, function(data)
     local d = parseDelta(data)
@@ -403,6 +403,7 @@ function script.update(dt)
     if clock - groups.flags.drawnAt < 0.5 then   -- the payload says which windows are open (the script draws itself the banners of a group that is not, when the main one is not either)
       local open = {}
       for _, name in ipairs({ "flags", "alerts", "info" }) do if clock - groups[name].drawnAt < 0.5 then open[#open + 1] = name end end
+      if (clock - deltaDrawnAt < 0.5) or (delta and clock - deltaAt < 1.0) then open[#open + 1] = "delta" end
       broadcast(KEY_ALIVE, table.concat(open, ","))
     end
   end
@@ -529,11 +530,8 @@ local function drawGroup(name, dt)
     if ws then seenWin.got = { ws.x, ws.y } end
   end
 end
-function script.windowBanners(dt) drawGroup("flags", dt) end
-function script.windowAlerts(dt) drawGroup("alerts", dt) end
-function script.windowInfo(dt) drawGroup("info", dt) end
 
--- ---- the delta window: the number, a bar from zero, the 20 sectors of the lap and the strikes; the colours say it at a glance (green: slower than the minimum, amber: at the limit, red: under it) ----
+-- ---- the delta counter: the number, a bar from zero, the 20 sectors and strikes; drawn in windowDelta or fallback in windowBanners ----
 local function deltaDemo(t)   -- (shown while the script sends nothing, so the window can be found and moved: a slow lap, then a fast stretch that earns the two strikes)
   local ph = t % 24
   local d = ph < 10 and (0.1 + ph * 0.07) or (0.8 - (ph - 10) * 0.16)
@@ -542,13 +540,14 @@ local function deltaDemo(t)   -- (shown while the script sends nothing, so the w
   for i = 1, 20 do res[i] = i < math.floor(ph / 24 * 20) + 1 and (i > 12 and d < -0.2 and "0" or "1") or "." end
   return { d = d, n = d < -0.2 and (ph > 18 and 2 or 1) or 0, sec = math.floor(ph / 24 * 20) % 20 + 1, tol = 0.2, cap = 0.8, v = 62, res = table.concat(res) }
 end
-function script.windowDelta(dt)
+local function renderDelta(x0, allowDemo)
   local k = store.scale
-  local x0 = ui.getCursor()
   local data = delta and clock - deltaAt < 1.0 and delta or nil
   local W, Hh = 300 * k, 104 * k
-  if not data and store.demo ~= 0 then data = deltaDemo(clock) end
+  if not data and allowDemo and store.demo ~= 0 then data = deltaDemo(clock) end
   if data then
+    local clip = haveClip()
+    if clip then ui.pushClipRect(x0, x0 + vec2(W, Hh)) end
     local en = store.lang == "en"
     local col = data.d > 0.15 and { 0.263, 0.627, 0.278 } or data.d >= -data.tol and { 1, 0.757, 0.027 } or { 0.898, 0.224, 0.208 }
     ui.drawRectFilled(x0, x0 + vec2(W, Hh), rgbm(0.047, 0.047, 0.055, 0.94), 12 * k)
@@ -575,7 +574,31 @@ function script.windowDelta(dt)
     drawGlyphText(x0.x + 12 * k, x0.y + 82 * k, hint, "s", 11 * k, rgbm(col[1], col[2], col[3], 1), 1e9, false)
     local st = (en and "STRIKES " or "AVISOS ") .. data.n .. "/2"
     drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, rgbm(0.68, 0.71, 0.76, 1), 1e9, false)
+    if clip then ui.popClipRect() end
+    return W, Hh
   end
+  return W, 0
+end
+
+function script.windowBanners(dt)
+  drawGroup("flags", dt)
+  if clock - deltaDrawnAt >= 0.5 then
+    local cur = ui.getCursor()
+    local x0 = cur + vec2(0, 6 * store.scale)
+    local W, Hh = renderDelta(x0, false)
+    if Hh > 0 then
+      ui.setCursor(x0 + vec2(0, Hh))
+      ui.dummy(vec2(W, 2))
+    end
+  end
+end
+function script.windowAlerts(dt) drawGroup("alerts", dt) end
+function script.windowInfo(dt) drawGroup("info", dt) end
+
+function script.windowDelta(dt)
+  deltaDrawnAt = clock
+  local x0 = ui.getCursor()
+  local W, Hh = renderDelta(x0, true)
   ui.setCursor(x0 + vec2(0, Hh))
   ui.dummy(vec2(W, 2))
 end

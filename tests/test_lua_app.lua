@@ -408,4 +408,26 @@ handlers["HLH.Delta.state"]("garbage")
 dframe(0.05)
 assert(frameText():find("DELTA", 1, true), "a refused payload changes nothing")
 
+-- ---- fallback: when windowDelta is closed, windowBanners draws the delta counter below the banners ----
+H.store.demo = 0
+handlers["HLH.Delta.state"](DOK)
+for _ = 1, 15 do script.update(0.05) end
+reset(); cur = V(0, 0); depth = 0
+script.windowBanners(0.05)
+local btext = frameText()
+assert(btext:find("DELTA7/20", 1, true) and btext:find("-0.31", 1, true), "fallback renders delta in banners window: " .. btext)
+assert(rec.unclippedGlyph == 0, "fallback delta glyphs are clipped")
+
+dframe(0.05)   -- draws windowDelta
+reset(); cur = V(0, 0); depth = 0
+script.windowBanners(0.05)
+assert(not frameText():find("DELTA7/20", 1, true), "when windowDelta is open, windowBanners does not draw delta")
+
+bcast = {}
+script.windowDelta(0.05)
+script.windowBanners(0.05)
+script.update(0.3)
+local pb = {} for _, b in ipairs(bcast) do if b[1] == "HLH.Banners.alive" then pb[b[2]] = true end end
+assert(pb["flags,delta"] or pb["flags,alerts,info,delta"], "alive includes delta when windowDelta is drawn")
+
 print("lua app ok")
