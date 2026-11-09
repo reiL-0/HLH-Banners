@@ -407,6 +407,10 @@ assert(frameText():find("LIMITE80KM", 1, true) and not frameText():find("AVISOS"
 H.store.lang = "en"
 dframe(0.05)
 assert(frameText():find("LIMIT80KM", 1, true), "and in English: " .. frameText())
+handlers["HLH.Delta.state"]((DOK:gsub("n=1", "n=1;need=3")))   -- the warnings are the director's: AVISOS 1/3
+dframe(0.05)
+assert(frameText():find("AVISOS1/3", 1, true) or frameText():find("STRIKES1/3", 1, true), "the number of warnings is the one the director set: " .. frameText())
+assert(H.parseDelta((DOK:gsub("n=1", "n=1;need=0"))) == nil and H.parseDelta(DOK).need == 2, "a need that does not fit is refused, none = 2")
 H.store.lang = "es"
 assert(H.parseDelta((DOK:gsub("d=%-0.31", "d=1.0;lim=-5"))) == nil and H.parseDelta((DOK:gsub("d=%-0.31", "d=1.0;lim=5000"))) == nil and H.parseDelta(DOK).lim == 0, "a lim that does not fit is refused, no lim = 0")
 handlers["HLH.Delta.state"]((DOK:gsub("d=%-0.31", "d=3.00;j=-0.50")))   -- positive in reality, but the banked credit is spent: the judge counts -0.50
