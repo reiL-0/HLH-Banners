@@ -401,6 +401,14 @@ assert(frameText():find("+0.60", 1, true) and not frameText():find("REDUCE", 1, 
 handlers["HLH.Delta.state"]((DOK:gsub("d=%-0.31", "d=5.20;j=0.80")))   -- the real delta is +5.20 but only 0.80 of it can be banked: the number is the real one, the colour the judge's
 dframe(0.05)
 assert(frameText():find("+5.20", 1, true) and not frameText():find("REDUCE", 1, true), "the real delta is shown even above the credit: " .. frameText())
+handlers["HLH.Delta.state"]((DOK:gsub("d=%-0.31", "d=0.40;lim=80")))   -- a delta by speed (an FCY): the limit is in the same box, where the strikes were
+dframe(0.05)
+assert(frameText():find("LIMITE80KM", 1, true) and not frameText():find("AVISOS", 1, true), "the speed limit is drawn in the delta box: " .. frameText())
+H.store.lang = "en"
+dframe(0.05)
+assert(frameText():find("LIMIT80KM", 1, true), "and in English: " .. frameText())
+H.store.lang = "es"
+assert(H.parseDelta((DOK:gsub("d=%-0.31", "d=1.0;lim=-5"))) == nil and H.parseDelta((DOK:gsub("d=%-0.31", "d=1.0;lim=5000"))) == nil and H.parseDelta(DOK).lim == 0, "a lim that does not fit is refused, no lim = 0")
 handlers["HLH.Delta.state"]((DOK:gsub("d=%-0.31", "d=3.00;j=-0.50")))   -- positive in reality, but the banked credit is spent: the judge counts -0.50
 dframe(0.05)
 assert(frameText():find("+3.00", 1, true) and frameText():find("REDUCE", 1, true), "the hint follows the judge's number, not the real one: " .. frameText())

@@ -114,12 +114,14 @@ local function parseDelta(payload)
   local f = {}
   for k, v in payload:gmatch("(%a+)=([^;]*)") do f[k] = v end
   local d, n, sec, tol, cap, v = tonumber(f.d), tonumber(f.n), tonumber(f.sec), tonumber(f.tol), tonumber(f.cap), tonumber(f.v)
+  local lim = f.lim and tonumber(f.lim) or 0   -- (optional `lim`: the speed limit in km/h of a delta by speed (an FCY); 0 = none, a VSC by sectors has no speed)
+  if not lim or lim ~= lim or lim < 0 or lim > 999 then return nil end
   local j = d   -- (optional `j`: the delta as the judge counts it, with the credit limited; the number shown is `d`, the real one)
   if f.j then j = tonumber(f.j) end
   if not j or j ~= j or math.abs(j) > 99 then return nil end
   if not (d and n and sec and tol and cap and v) or d ~= d or math.abs(d) > 99 or n < 0 or n > 9 or sec < 1 or sec > 20 or tol < 0 or tol > 5 or cap < 0 or cap > 5 or v < 0 or v > 999 then return nil end
   if type(f.res) ~= "string" or #f.res ~= 20 or f.res:find("[^01%.]") then return nil end
-  return { d = d, j = j, n = n, sec = sec, tol = tol, cap = cap, v = v, res = f.res }
+  return { d = d, j = j, lim = lim, n = n, sec = sec, tol = tol, cap = cap, v = v, res = f.res }
 end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
@@ -541,7 +543,7 @@ local function deltaDemo(t)   -- (shown while the script sends nothing, so the w
   d = math.max(-1.1, d)
   local res = {}
   for i = 1, 20 do res[i] = i < math.floor(ph / 24 * 20) + 1 and (i > 12 and d < -0.2 and "0" or "1") or "." end
-  return { d = d, n = d < -0.2 and (ph > 18 and 2 or 1) or 0, sec = math.floor(ph / 24 * 20) % 20 + 1, tol = 0.2, cap = 0.8, v = 62, res = table.concat(res), j = d }
+  return { d = d, n = d < -0.2 and (ph > 18 and 2 or 1) or 0, sec = math.floor(ph / 24 * 20) % 20 + 1, tol = 0.2, cap = 0.8, v = 62, res = table.concat(res), j = d, lim = 0 }
 end
 local function renderDelta(x0, allowDemo)
   local k = store.scale
@@ -575,8 +577,8 @@ local function renderDelta(x0, allowDemo)
     end
     local hint = data.j < -data.tol and (en and "SLOW DOWN" or "REDUCE") or data.j < 0.15 and (en and "AT THE LIMIT" or "AL LIMITE") or ""
     drawGlyphText(x0.x + 12 * k, x0.y + 82 * k, hint, "s", 11 * k, rgbm(col[1], col[2], col[3], 1), 1e9, false)
-    local st = (en and "STRIKES " or "AVISOS ") .. data.n .. "/2"
-    drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, rgbm(0.68, 0.71, 0.76, 1), 1e9, false)
+    local st = data.lim > 0 and ((en and "LIMIT " or "LIMITE ") .. data.lim .. " KM/H") or ((en and "STRIKES " or "AVISOS ") .. data.n .. "/2")   -- (a delta by speed shows the limit; one by sectors, its strikes)
+    drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, data.lim > 0 and rgbm(1, 1, 1, 1) or rgbm(0.68, 0.71, 0.76, 1), 1e9, false)
     if clip then ui.popClipRect() end
     return W, Hh
   end
