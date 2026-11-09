@@ -114,9 +114,12 @@ local function parseDelta(payload)
   local f = {}
   for k, v in payload:gmatch("(%a+)=([^;]*)") do f[k] = v end
   local d, n, sec, tol, cap, v = tonumber(f.d), tonumber(f.n), tonumber(f.sec), tonumber(f.tol), tonumber(f.cap), tonumber(f.v)
+  local j = d   -- (optional `j`: the delta as the judge counts it, with the credit limited; the number shown is `d`, the real one)
+  if f.j then j = tonumber(f.j) end
+  if not j or j ~= j or math.abs(j) > 99 then return nil end
   if not (d and n and sec and tol and cap and v) or d ~= d or math.abs(d) > 99 or n < 0 or n > 9 or sec < 1 or sec > 20 or tol < 0 or tol > 5 or cap < 0 or cap > 5 or v < 0 or v > 999 then return nil end
   if type(f.res) ~= "string" or #f.res ~= 20 or f.res:find("[^01%.]") then return nil end
-  return { d = d, n = n, sec = sec, tol = tol, cap = cap, v = v, res = f.res }
+  return { d = d, j = j, n = n, sec = sec, tol = tol, cap = cap, v = v, res = f.res }
 end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
@@ -538,7 +541,7 @@ local function deltaDemo(t)   -- (shown while the script sends nothing, so the w
   d = math.max(-1.1, d)
   local res = {}
   for i = 1, 20 do res[i] = i < math.floor(ph / 24 * 20) + 1 and (i > 12 and d < -0.2 and "0" or "1") or "." end
-  return { d = d, n = d < -0.2 and (ph > 18 and 2 or 1) or 0, sec = math.floor(ph / 24 * 20) % 20 + 1, tol = 0.2, cap = 0.8, v = 62, res = table.concat(res) }
+  return { d = d, n = d < -0.2 and (ph > 18 and 2 or 1) or 0, sec = math.floor(ph / 24 * 20) % 20 + 1, tol = 0.2, cap = 0.8, v = 62, res = table.concat(res), j = d }
 end
 local function renderDelta(x0, allowDemo)
   local k = store.scale
@@ -549,7 +552,7 @@ local function renderDelta(x0, allowDemo)
     local clip = haveClip()
     if clip then ui.pushClipRect(x0, x0 + vec2(W, Hh)) end
     local en = store.lang == "en"
-    local col = data.d > 0.15 and { 0.263, 0.627, 0.278 } or data.d >= -data.tol and { 1, 0.757, 0.027 } or { 0.898, 0.224, 0.208 }
+    local col = data.j > 0.15 and { 0.263, 0.627, 0.278 } or data.j >= -data.tol and { 1, 0.757, 0.027 } or { 0.898, 0.224, 0.208 }   -- (the colour and the hint follow what the judge counts; the number is the real delta)
     ui.drawRectFilled(x0, x0 + vec2(W, Hh), rgbm(0.047, 0.047, 0.055, 0.94), 12 * k)
     pcall(ui.drawRect, x0, x0 + vec2(W, Hh), rgbm(0.165, 0.173, 0.192, 1), 12 * k, nil, 1)
     drawGlyphText(x0.x + 12 * k, x0.y + 9 * k, string.format("DELTA %d/20", data.sec), "s", 11 * k, rgbm(0.68, 0.71, 0.76, 1), 1e9, false)
@@ -559,7 +562,7 @@ local function renderDelta(x0, allowDemo)
     local by = x0.y + 50 * k   -- the bar: zero in the middle, the delta fills one way
     ui.drawRectFilled(vec2(x0.x + 12 * k, by), vec2(x0.x + W - 12 * k, by + 8 * k), rgbm(0.106, 0.114, 0.133, 1), 4 * k)
     local mid, half = x0.x + W / 2, (W - 24 * k) / 2
-    local len = clamp(math.abs(data.d) / 1.2, 0, 1) * half
+    local len = clamp(math.abs(data.d) / math.max(data.cap, 1.2), 0, 1) * half
     ui.drawRectFilled(vec2(data.d >= 0 and mid or mid - len, by), vec2(data.d >= 0 and mid + len or mid, by + 8 * k), rgbm(col[1], col[2], col[3], 1), 4 * k)
     ui.drawRectFilled(vec2(mid - 1, by - 2 * k), vec2(mid + 1, by + 10 * k), rgbm(1, 1, 1, 0.6), 0)
     local cw = (W - 24 * k - 19 * 2 * k) / 20   -- the 20 sectors
@@ -570,7 +573,7 @@ local function renderDelta(x0, allowDemo)
       ui.drawRectFilled(vec2(cx, by + 17 * k), vec2(cx + cw, by + 25 * k), rgbm(c[1], c[2], c[3], 1), 2 * k)
       if i == data.sec then pcall(ui.drawRect, vec2(cx - 1, by + 16 * k), vec2(cx + cw + 1, by + 26 * k), rgbm(1, 1, 1, 1), 2 * k, nil, 1) end
     end
-    local hint = data.d < -data.tol and (en and "SLOW DOWN" or "REDUCE") or data.d < 0.15 and (en and "AT THE LIMIT" or "AL LIMITE") or ""
+    local hint = data.j < -data.tol and (en and "SLOW DOWN" or "REDUCE") or data.j < 0.15 and (en and "AT THE LIMIT" or "AL LIMITE") or ""
     drawGlyphText(x0.x + 12 * k, x0.y + 82 * k, hint, "s", 11 * k, rgbm(col[1], col[2], col[3], 1), 1e9, false)
     local st = (en and "STRIKES " or "AVISOS ") .. data.n .. "/2"
     drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, rgbm(0.68, 0.71, 0.76, 1), 1e9, false)

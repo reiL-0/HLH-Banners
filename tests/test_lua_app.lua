@@ -398,6 +398,13 @@ for _, r in ipairs(rec.rects) do assert(r[1].x >= 0 and r[1].y >= 0 and r[2].x <
 handlers["HLH.Delta.state"]((DOK:gsub("d=%-0.31", "d=0.60")))
 dframe(0.05)
 assert(frameText():find("+0.60", 1, true) and not frameText():find("REDUCE", 1, true), "positive: slower than the minimum, no warning")
+handlers["HLH.Delta.state"]((DOK:gsub("d=%-0.31", "d=5.20;j=0.80")))   -- the real delta is +5.20 but only 0.80 of it can be banked: the number is the real one, the colour the judge's
+dframe(0.05)
+assert(frameText():find("+5.20", 1, true) and not frameText():find("REDUCE", 1, true), "the real delta is shown even above the credit: " .. frameText())
+handlers["HLH.Delta.state"]((DOK:gsub("d=%-0.31", "d=3.00;j=-0.50")))   -- positive in reality, but the banked credit is spent: the judge counts -0.50
+dframe(0.05)
+assert(frameText():find("+3.00", 1, true) and frameText():find("REDUCE", 1, true), "the hint follows the judge's number, not the real one: " .. frameText())
+assert(H.parseDelta((DOK:gsub("d=%-0.31", "d=1.0;j=abc"))) == nil and H.parseDelta((DOK:gsub("d=%-0.31", "d=1.0;j=500"))) == nil, "a j that does not fit is refused")
 handlers["HLH.Delta.state"]("")
 dframe(0.05)
 assert(#rec.glyphs == 0, "the VSC is over: the window empties")
@@ -424,10 +431,11 @@ script.windowBanners(0.05)
 assert(not frameText():find("DELTA7/20", 1, true), "when windowDelta is open, windowBanners does not draw delta")
 
 bcast = {}
-script.windowDelta(0.05)
-script.windowBanners(0.05)
-script.update(0.3)
+for _ = 1, 12 do   -- (the clock moves 0.1 s at most per update: a heartbeat every 0.25 s needs a few frames, with the windows drawn in each)
+  script.windowDelta(0.05); script.windowBanners(0.05); script.update(0.05)
+end
 local pb = {} for _, b in ipairs(bcast) do if b[1] == "HLH.Banners.alive" then pb[b[2]] = true end end
-assert(pb["flags,delta"] or pb["flags,alerts,info,delta"], "alive includes delta when windowDelta is drawn")
+local ks = {} for k in pairs(pb) do ks[#ks + 1] = k end table.sort(ks)
+assert(pb["flags,delta"] or pb["flags,alerts,info,delta"], "alive includes delta when windowDelta is drawn: " .. table.concat(ks, " | "))
 
 print("lua app ok")
