@@ -1,4 +1,4 @@
-# HLH Banners (v1.0)
+# HLH Banners (v1.1)
 
 Custom Shaders Patch (CSP) Lua app for Assetto Corsa that renders animated race-control capsules (flags, cautions, penalties, give-back notices, and VSC delta) in movable, frameless on-screen windows.
 
@@ -15,7 +15,7 @@ Custom Shaders Patch (CSP) Lua app for Assetto Corsa that renders animated race-
 
 ## Installation (Content Manager)
 
-1. Download `HLH-Banners-v1.0.zip` from the Releases page.
+1. Download `HLH-Banners-v1.1.zip` from the Releases page.
 2. Drag and drop the `.zip` file directly into **Content Manager**.
 3. Click the hamburger menu (three horizontal lines) in the top-right corner of Content Manager and click **Install**.
 4. In Content Manager, navigate to `Settings -> Assetto Corsa -> Apps` and ensure **HLH Banners** is enabled.
