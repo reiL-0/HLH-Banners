@@ -111,6 +111,8 @@ local function frame(dt)
   reset(); cur = V(0, 0); depth = 0
   script.windowBanners(dt)
 end
+assert(H.store.demo == 0 and H.store.dev == 0, "a fresh install shows no demo and no developer options")
+H.store.demo = 1
 local seen, phases, allText = {}, {}, ""
 local worstX, worstY = 0, 0
 for _ = 1, 600 do   -- 30 s of the demo at 20 fps
@@ -334,7 +336,7 @@ local listed = {}
 ui.text = function(t) listed[#listed + 1] = t end
 ui.textColored = function(t) listed[#listed + 1] = t end
 ui.MediaPlayer = nil
-H.store.demo = 1
+H.store.demo, H.store.dev = 1, 1
 handlers["HLH.Banners.lines"]("id=live;img=flag-black;kind=action;c=0.6,0.6,0.6;title=NEGRA;sub=A BOXES;ev=1")
 script.update(0.05)
 script.windowSettings(0.05)
@@ -346,6 +348,10 @@ script.windowSettings(0.05)
 assert(not table.concat(listed, "\n"):find("AVISO", 1, true), "and the warning goes when the script stops")
 local blob = table.concat(listed, "\n")
 assert(blob:find("ui.MediaPlayer: NO", 1, true) and blob:find("ui.drawRect: si", 1, true) and blob:find("carpeta de la app: /app", 1, true), "the diagnostics say what the game offers")
+H.store.dev = 0
+listed = {}
+script.windowSettings(0.05)
+assert(not table.concat(listed, "\n"):find("Diagnostico", 1, true), "the driver sees no diagnostics")
 -- ---- groups: the alerts and the info have their own windows; a group whose window is not open puts its banners in the main one ---------------------------------------------------------------------
 H.store.demo = 0
 local G = H.groups
