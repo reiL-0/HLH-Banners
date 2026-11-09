@@ -121,7 +121,7 @@ end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
 local SCALES, VOLUMES, LANGS, ROWS, HOLDS = { 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }, { 100, 70, 40, 0 }, { "auto", "es", "en" }, { 3, 4, 5, 6, 8, 12 }, { 3, 5, 8, 10 }
-local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, demo = 1, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
+local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, demo = 0, dev = 0, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts; reserve: 1 = the window always has the room of the whole grid (it never has to grow), 0 = it fits what is on screen; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
@@ -132,6 +132,7 @@ local FONT = FOLDER and ("JetBrains Mono:" .. FOLDER .. "/fonts/JetBrainsMono-Ex
 
 -- ---- state ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 local clock, demoT = 0, 0
+local moving = false   -- "Mover ventanas": shows the demo banners so the driver can find and drag every window; never saved, so it cannot stay on by mistake
 -- The banners are split in groups, each one its own window the driver moves, scales and switches on or off by itself: `flags` (the flag of the track, the winner: the main window), `alerts` (what is meant for
 -- THIS driver and urgent: blue flag, danger ahead, give the place back, penalties) and `info` (track limits, pit lane, restarts). A group whose window is not open puts its banners in the main one.
 local ALERT_IMG = { ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true }
@@ -382,7 +383,7 @@ function script.update(dt)
   if not live then incoming = nil end
   local lines
   if live then lines = incoming
-  elseif store.demo == 1 then demoT = (demoT + dt) % 26; lines = demoLines(demoT)
+  elseif store.demo == 1 or moving then demoT = (demoT + dt) % 26; lines = demoLines(demoT)
   elseif store.demo == 2 then demoT = (demoT + dt) % 40; lines = manyLines(demoT)
   else lines = {} end
   queueCalls(lines)
@@ -547,7 +548,7 @@ function script.windowDelta(dt)
   local x0 = ui.getCursor()
   local data = delta and clock - deltaAt < 1.0 and delta or nil
   local W, Hh = 300 * k, 104 * k
-  if not data and store.demo ~= 0 then data = deltaDemo(clock) end
+  if not data and (store.demo ~= 0 or moving) then data = deltaDemo(clock) end
   if data then
     local en = store.lang == "en"
     local col = data.d > 0.15 and { 0.263, 0.627, 0.278 } or data.d >= -data.tol and { 1, 0.757, 0.027 } or { 0.898, 0.224, 0.208 }
@@ -593,15 +594,17 @@ local function has(path)
 end
 
 function script.windowSettings(dt)
-  ui.text("HLH Banners (el marco de esta ventana se puede mover; la de las banderas tambien)")
-  if ui.button("Demo: " .. ({ [0] = "off", "normal", "varias" })[store.demo]) then store.demo = (store.demo + 1) % 3; demoT = 0 end
-  ui.sameLine()
-  if ui.button("Idioma: " .. store.lang) then store.lang = cycle(LANGS, store.lang) end
+  ui.text("HLH Banners")
+  if ui.button("Mover ventanas: " .. (moving and "on (arrastra y apaga)" or "off")) then moving = not moving; demoT = 0 end
   if ui.button("Tamano: " .. math.floor(store.scale * 100 + 0.5) .. "%") then store.scale = cycle(SCALES, store.scale) end
   ui.sameLine()
   if ui.button("Sonido: " .. (store.sound == 0 and "off" or (store.sound .. "%"))) then store.sound = cycle(VOLUMES, store.sound) end
   ui.sameLine()
   if ui.button("Probar audio") then playRadio() end
+  if store.dev ~= 1 then return end   -- (the rest is for us: set dev = 1 in the game's storage to see it)
+  if ui.button("Demo: " .. ({ [0] = "off", "normal", "varias" })[store.demo]) then store.demo = (store.demo + 1) % 3; demoT = 0 end
+  ui.sameLine()
+  if ui.button("Idioma: " .. store.lang) then store.lang = cycle(LANGS, store.lang) end
   if ui.button("Texto: " .. ({ [0] = "DirectWrite", "letras sueltas", "atlas de letras" })[store.glyph]) then store.glyph = (store.glyph + 2) % 3 end
   ui.sameLine()
   if ui.button("Duracion: " .. (store.hold or 5) .. " s") then store.hold = cycle(HOLDS, store.hold or 5) end
