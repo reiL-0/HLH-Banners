@@ -1,4 +1,4 @@
-# HLH Banners (v1.1)
+# HLH Banners (v1.2)
 
 Custom Shaders Patch (CSP) Lua app for Assetto Corsa that renders animated race-control capsules (flags, cautions, penalties, give-back notices, and VSC delta) in movable, frameless on-screen windows.
 
@@ -8,14 +8,14 @@ Custom Shaders Patch (CSP) Lua app for Assetto Corsa that renders animated race-
 - **Movable windows:** Separate independently movable windows for flags, urgent alerts, race info, and VSC delta. A closed group window automatically falls back to showing in the main banners window.
 - **Frameless design:** Seamless native integration utilizing official CSP window flags (`NO_BACKGROUND`, `NO_TITLE_BAR`, `AUTO_RESIZE`).
 - **Crisp typography:** Pre-rendered letter atlas for immediate, tear-free text animations.
-- **Audio alerts:** Radio chime notification on new banners; volume set in the settings window (100 %, 70 %, 40 %, off).
+- **Audio alerts:** Radio chime notification on new banners; volume set in the settings window (0 % to 100 %, in steps of 10).
 - **Delta window:** F1-style VSC delta telemetry bar with sector strikes, timing delta, and live status hints.
 - **Multilingual:** Spanish and English, chosen automatically from the game's language.
 - **Three settings only:** size, sound and *Move windows*. Nothing else to configure.
 
 ## Installation (Content Manager)
 
-1. Download `HLH-Banners-v1.1.zip` from the Releases page.
+1. Download `HLH-Banners-v1.2.zip` from the Releases page.
 2. Drag and drop the `.zip` file directly into **Content Manager**.
 3. Click the hamburger menu (three horizontal lines) in the top-right corner of Content Manager and click **Install**.
 4. In Content Manager, navigate to `Settings -> Assetto Corsa -> Apps` and ensure **HLH Banners** is enabled.
@@ -26,8 +26,8 @@ Custom Shaders Patch (CSP) Lua app for Assetto Corsa that renders animated race-
 Open the **HLH Banners settings** window (apps bar):
 
 - **Size:** 75 % to 300 % of every banner.
-- **Sound:** radio call volume, or off. *Test audio* plays it once.
-- **Move windows:** shows sample banners in every window so you can find and drag each one where you want it. Turn it off when you are done (it is never saved: it is off every time you start the game).
+- **Sound:** radio call volume, from 0 % (off) to 100 % in steps of 10. *Test audio* plays it once.
+- **Move windows:** shows one test banner in every window (silently) so you can find and drag each one where you want it. Turn it off when you are done (it is never saved: it is off every time you start the game).
 
 There is no demo mode and no diagnostics panel for drivers.
 

@@ -1,6 +1,6 @@
 -- HLH Banners: a Custom Shaders Patch Lua app. Draws the race-control banners as capsules (an icon badge + a text panel) in a window the driver moves. Its window has none of the game's frame (the
 -- manifest uses the official NO_BACKGROUND / NO_TITLE_BAR / AUTO_RESIZE flags). The app knows no server: it draws the lines a game script sends it (HLH.Banners.lines, see CONTRACT.md) and answers with its
--- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.0.
+-- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.2.
 --   banner kinds: "info" folds its text to the icon after 5 s, "action" keeps it while it applies, "sticky" stays until the script stops sending it.
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
@@ -120,7 +120,7 @@ local function parseDelta(payload)
 end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
-local SCALES, VOLUMES, LANGS, ROWS, HOLDS = { 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }, { 100, 70, 40, 0 }, { "auto", "es", "en" }, { 3, 4, 5, 6, 8, 12 }, { 3, 5, 8, 10 }
+local SCALES, VOLUMES, LANGS, ROWS, HOLDS = { 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }, { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, { "auto", "es", "en" }, { 3, 4, 5, 6, 8, 12 }, { 3, 5, 8, 10 }
 local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, demo = 0, dev = 0, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts; reserve: 1 = the window always has the room of the whole grid (it never has to grow), 0 = it fits what is on screen; hold: seconds info cards keep their text before folding
@@ -132,7 +132,7 @@ local FONT = FOLDER and ("JetBrains Mono:" .. FOLDER .. "/fonts/JetBrainsMono-Ex
 
 -- ---- state ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 local clock, demoT = 0, 0
-local moving = false   -- "Mover ventanas": shows the demo banners so the driver can find and drag every window; never saved, so it cannot stay on by mistake
+local moving = false   -- "Mover ventanas": one test banner in each window so the driver can find and drag it (no radio call); never saved, so it cannot stay on by mistake
 -- The banners are split in groups, each one its own window the driver moves, scales and switches on or off by itself: `flags` (the flag of the track, the winner: the main window), `alerts` (what is meant for
 -- THIS driver and urgent: blue flag, danger ahead, give the place back, penalties) and `info` (track limits, pit lane, restarts). A group whose window is not open puts its banners in the main one.
 local ALERT_IMG = { ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true }
@@ -176,6 +176,13 @@ local function manyLines(t)
     if t >= m[6] and t < m[7] then out[#out + 1] = { id = m[1], img = m[2], kind = m[3], c = m[4], title = tx[m[5]][1], sub = tx[m[5]][2], ev = m[1] } end
   end
   return out
+end
+
+local MOVE_TEXT = { es = { "VENTANA DE PRUEBA", "ARRASTRALA Y APAGA" }, en = { "TEST WINDOW", "DRAG IT, THEN TURN OFF" } }
+local function moveLines()   -- one per window (flags, alerts, info); they are not passed to queueCalls: moving makes no sound
+  local tx = MOVE_TEXT[store.lang == "en" and "en" or "es"]
+  local function ln(id, img, c) return { id = id, img = img, kind = "sticky", c = c, title = tx[1], sub = tx[2], ev = "move" } end
+  return { ln("move-flags", "flag-yellow", { 1, 0.757, 0.027 }), ln("move-alerts", "flag-blue", { 0.161, 0.475, 1 }), ln("move-info", "track-limits", { 0.361, 0.42, 0.753 }) }
 end
 
 local function demoLines(t)
@@ -383,10 +390,11 @@ function script.update(dt)
   if not live then incoming = nil end
   local lines
   if live then lines = incoming
-  elseif store.demo == 1 or moving then demoT = (demoT + dt) % 26; lines = demoLines(demoT)
+  elseif store.demo == 1 then demoT = (demoT + dt) % 26; lines = demoLines(demoT)
   elseif store.demo == 2 then demoT = (demoT + dt) % 40; lines = manyLines(demoT)
   else lines = {} end
   queueCalls(lines)
+  if moving then local all = {}; for _, l in ipairs(lines) do all[#all + 1] = l end; for _, l in ipairs(moveLines()) do all[#all + 1] = l end; lines = all end   -- (after queueCalls: no sound)
   if #calls.pending > 0 and clock >= calls.nextAt then table.remove(calls.pending, 1); calls.nextAt = clock + 0.4; playRadio() end
   local per = { flags = {}, alerts = {}, info = {} }
   for _, l in ipairs(lines) do
@@ -582,17 +590,6 @@ function script.windowDelta(dt)
 end
 
 -- ---- the settings window ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-local WANT = { "ui.pushClipRect", "ui.popClipRect", "ui.drawRect", "ui.drawRectFilled", "ui.drawImage", "ui.isImageReady", "ui.measureDWriteText", "ui.dwriteText", "ui.pushDWriteFont",
-               "ui.MediaPlayer", "ui.button", "ac.storage", "ac.onSharedEvent", "ac.broadcastSharedEvent", "ac.getFolder" }
-local function has(path)
-  local v = _G
-  for part in path:gmatch("[^%.]+") do
-    v = type(v) == "table" and v[part] or nil
-    if v == nil then return false end
-  end
-  return true
-end
-
 function script.windowSettings(dt)
   ui.text("HLH Banners")
   if ui.button("Mover ventanas: " .. (moving and "on (arrastra y apaga)" or "off")) then moving = not moving; demoT = 0 end
@@ -601,31 +598,6 @@ function script.windowSettings(dt)
   if ui.button("Sonido: " .. (store.sound == 0 and "off" or (store.sound .. "%"))) then store.sound = cycle(VOLUMES, store.sound) end
   ui.sameLine()
   if ui.button("Probar audio") then playRadio() end
-  if store.dev ~= 1 then return end   -- (the rest is for us: set dev = 1 in the game's storage to see it)
-  if ui.button("Demo: " .. ({ [0] = "off", "normal", "varias" })[store.demo]) then store.demo = (store.demo + 1) % 3; demoT = 0 end
-  ui.sameLine()
-  if ui.button("Idioma: " .. store.lang) then store.lang = cycle(LANGS, store.lang) end
-  if ui.button("Texto: " .. ({ [0] = "DirectWrite", "letras sueltas", "atlas de letras" })[store.glyph]) then store.glyph = (store.glyph + 2) % 3 end
-  ui.sameLine()
-  if ui.button("Duracion: " .. (store.hold or 5) .. " s") then store.hold = cycle(HOLDS, store.hold or 5) end
-  ui.sameLine()
-  if ui.button("Por columna: " .. store.rows) then store.rows = cycle(ROWS, store.rows) end
-  if ui.button("Ventana: " .. (store.reserve == 1 and "reservada" or "ajustada")) then store.reserve = 1 - store.reserve end
-  ui.sameLine()
-  if ui.button("Info en pantalla: " .. (store.info == 1 and "on" or "off")) then store.info = 1 - store.info end
-  if store.demo > 0 and incoming then   -- a script that sends lines (the real hub, or the probe) has priority over the demo: say so, it looks like the demo is broken
-    ui.textColored("AVISO: el demo esta tapado: un script (la sonda?) esta mandando lineas. Cierra la sonda para ver el demo.", rgbm(1, 0.78, 0.2, 1))
-  end
-  ui.separator()
-  ui.text("Diagnostico (que ofrece el juego):")
-  for _, name in ipairs(WANT) do ui.text("  " .. name .. ": " .. (has(name) and "si" or "NO")) end
-  ui.text("carpeta de la app: " .. tostring(FOLDER))
-  ui.text("banderas en pantalla: " .. #groups.flags.entries .. " + alertas " .. #groups.alerts.entries .. " + info " .. #groups.info.entries .. " (maximo visto " .. seenWin.maxDrawn .. ") en " .. math.ceil(#groups.flags.entries / math.max(1, store.rows)) .. " columna(s) de " .. store.rows .. " filas como maximo")
-  ui.text("la ventana de banderas pide " .. (seenWin.need and string.format("%d x %d", seenWin.need[1], seenWin.need[2]) or "-") .. " px y el juego le da " .. (seenWin.got and string.format("%d x %d", seenWin.got[1], seenWin.got[2]) or "?") .. " px")
-  ui.text("audio: " .. audio.status)
-  ui.text("letras cargadas: " .. preload.ready .. " / " .. #allGlyphs .. " (preguntadas " .. preload.i .. ")")
-  ui.text(string.format("fps medidos por la app: %.0f (peor fotograma %.0f ms)", stat.fps, stat.worst * 1000))
-  ui.text("lineas de un script: " .. (incoming and "recibiendo" or "ninguna") .. " | ultima hace " .. (incoming and string.format("%.1f s", clock - incomingAt) or "-"))
 end
 
 if _G.__HLH_TEST then _G.__hlh = { parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio,
