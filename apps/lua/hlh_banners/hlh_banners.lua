@@ -598,6 +598,8 @@ function script.windowSettings(dt)
   if ui.button("Sonido: " .. (store.sound == 0 and "off" or (store.sound .. "%"))) then store.sound = cycle(VOLUMES, store.sound) end
   ui.sameLine()
   if ui.button("Probar audio") then playRadio() end
+  ui.sameLine()
+  if ui.button("Idioma: " .. store.lang) then store.lang = cycle(LANGS, store.lang) end
 end
 
 if _G.__HLH_TEST then _G.__hlh = { parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio,

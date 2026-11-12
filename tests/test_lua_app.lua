@@ -338,9 +338,10 @@ ui.button = function(t) labels[#labels + 1] = t; return pressed[t:match("^%a+")]
 H.store.demo = 0
 script.windowSettings(0.05)
 local blob = table.concat(labels, "\n")
-assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamano", 1, true) and blob:find("Sonido", 1, true) and blob:find("Probar audio", 1, true), "the four settings are there")
-assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true) and not blob:find("Idioma", 1, true), "no demo, no diagnostics")
-assert(#labels == 5, "title + four buttons and nothing else: " .. #labels)
+assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamano", 1, true) and blob:find("Sonido", 1, true) and blob:find("Probar audio", 1, true) and blob:find("Idioma", 1, true), "the five settings are there")
+assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true), "no demo, no diagnostics")
+assert(#labels == 6, "title + five buttons and nothing else: " .. #labels)
+local l0 = H.store.lang; H.store.lang = "auto"; pressed.Idioma = true; script.windowSettings(0.05); assert(H.store.lang == "es", "auto -> es"); script.windowSettings(0.05); assert(H.store.lang == "en", "es -> en"); script.windowSettings(0.05); assert(H.store.lang == "auto", "en -> auto"); pressed.Idioma = nil; H.store.lang = l0
 local vols = {}
 local v = 0
 for _ = 1, 11 do vols[#vols + 1] = v; v = H.cycle({ 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, v) end

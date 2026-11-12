@@ -10,7 +10,7 @@ Custom Shaders Patch (CSP) Lua app for Assetto Corsa that renders animated race-
 - **Crisp typography:** Pre-rendered letter atlas for immediate, tear-free text animations.
 - **Audio alerts:** Radio chime notification on new banners; volume set in the settings window (0 % to 100 %, in steps of 10).
 - **Delta window:** F1-style VSC delta telemetry bar with sector strikes, timing delta, and live status hints.
-- **Multilingual:** Spanish and English, chosen automatically from the game's language.
+- **Multilingual:** Spanish and English, chosen automatically from the game's language; the "Idioma" button in the settings window forces one (auto / es / en).
 - **Three settings only:** size, sound and *Move windows*. Nothing else to configure.
 
 ## Installation (Content Manager)
