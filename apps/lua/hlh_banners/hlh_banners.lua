@@ -210,8 +210,13 @@ end
 
 local function queueCalls(lines)
   local seen = calls.seen
-  local ids = {}
-  for _, l in ipairs(lines) do
+  local ids, last, order = {}, {}, {}
+  for _, l in ipairs(lines) do   -- (two lines with the same id in one payload, like the stack: the newest wins; deciding on both made `seen` flip at every update and queued a radio call each time)
+    if not last[l.id] then order[#order + 1] = l.id end
+    last[l.id] = l
+  end
+  for _, id in ipairs(order) do
+    local l = last[id]
     ids[l.id] = true
     local key = l.img .. "|" .. tostring(l.ev)
     if seen[l.id] ~= key then

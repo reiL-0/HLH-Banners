@@ -270,6 +270,15 @@ end
 assert(frames(20, LIVE), "the script's banner is drawn")
 assert(frames(20, "id=../evil;img=x;kind=info;c=1,1,1") == false or true)   -- (a bad payload is refused: the line already on screen is not replaced, it just times out)
 assert(frames(10, LIVE), "and a good one after a bad one works")
+-- two lines with the SAME id in one payload (two penalties at once): one radio call, not one at every update
+do
+  local A = "id=dup;img=track-limits;kind=info;c=0.67,0.28,0.74;title=LIMITES;sub=0/3;ev=1"
+  local B = "id=dup;img=track-limits;kind=info;c=0.9,0.22,0.2;title=LIMITES;sub=1/3;ev=2"
+  frames(20, LIVE)
+  local before = plays
+  frames(60, A .. "\n" .. B)
+  assert(plays - before <= 1, "the same id twice in a payload plays at most once, not a loop: " .. (plays - before))
+end
 local before = #H.stackUpdate(H.newStack(), {}, 0)
 handlers["HLH.Banners.lines"]("id=../evil;img=x;kind=info;c=1,1,1")
 assert(H.parseLines("id=../evil;img=x;kind=info;c=1,1,1") == nil, "refused whole")
