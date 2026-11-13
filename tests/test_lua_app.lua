@@ -270,6 +270,15 @@ end
 assert(frames(20, LIVE), "the script's banner is drawn")
 assert(frames(20, "id=../evil;img=x;kind=info;c=1,1,1") == false or true)   -- (a bad payload is refused: the line already on screen is not replaced, it just times out)
 assert(frames(10, LIVE), "and a good one after a bad one works")
+-- two lines with the SAME id in one payload (two penalties at once): one radio call, not one at every update
+do
+  local A = "id=dup;img=track-limits;kind=info;c=0.67,0.28,0.74;title=LIMITES;sub=0/3;ev=1"
+  local B = "id=dup;img=track-limits;kind=info;c=0.9,0.22,0.2;title=LIMITES;sub=1/3;ev=2"
+  frames(20, LIVE)
+  local before = plays
+  frames(60, A .. "\n" .. B)
+  assert(plays - before <= 1, "the same id twice in a payload plays at most once, not a loop: " .. (plays - before))
+end
 local before = #H.stackUpdate(H.newStack(), {}, 0)
 handlers["HLH.Banners.lines"]("id=../evil;img=x;kind=info;c=1,1,1")
 assert(H.parseLines("id=../evil;img=x;kind=info;c=1,1,1") == nil, "refused whole")
@@ -331,27 +340,35 @@ end
 assert(not onlyOk, "a name whose letters all have pictures never needs DirectWrite")
 H.store.glyph = 2
 
--- the settings window runs and lists what is missing
-local listed = {}
-ui.text = function(t) listed[#listed + 1] = t end
-ui.textColored = function(t) listed[#listed + 1] = t end
-ui.MediaPlayer = nil
-H.store.demo, H.store.dev = 1, 1
-handlers["HLH.Banners.lines"]("id=live;img=flag-black;kind=action;c=0.6,0.6,0.6;title=NEGRA;sub=A BOXES;ev=1")
-script.update(0.05)
+-- the settings window: only move windows, size, sound (0..100 in steps of 10) and the audio test; no demo, no diagnostics
+local labels, pressed = {}, {}
+ui.text = function(t) labels[#labels + 1] = t end
+ui.button = function(t) labels[#labels + 1] = t; return pressed[t:match("^%a+")] == true end
+H.store.demo = 0
 script.windowSettings(0.05)
-local blob = table.concat(listed, "\n")
-assert(blob:find("AVISO: el demo esta tapado", 1, true), "it says when a script covers the demo")
-listed = {}
-for _ = 1, 40 do script.update(0.05) end   -- the script goes quiet (more than a second without lines)
-script.windowSettings(0.05)
-assert(not table.concat(listed, "\n"):find("AVISO", 1, true), "and the warning goes when the script stops")
-local blob = table.concat(listed, "\n")
-assert(blob:find("ui.MediaPlayer: NO", 1, true) and blob:find("ui.drawRect: si", 1, true) and blob:find("carpeta de la app: /app", 1, true), "the diagnostics say what the game offers")
-H.store.dev = 0
-listed = {}
-script.windowSettings(0.05)
-assert(not table.concat(listed, "\n"):find("Diagnostico", 1, true), "the driver sees no diagnostics")
+local blob = table.concat(labels, "\n")
+assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamano", 1, true) and blob:find("Sonido", 1, true) and blob:find("Probar audio", 1, true) and blob:find("Idioma", 1, true), "the five settings are there")
+assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true), "no demo, no diagnostics")
+assert(#labels == 6, "title + five buttons and nothing else: " .. #labels)
+local l0 = H.store.lang; H.store.lang = "auto"; pressed.Idioma = true; script.windowSettings(0.05); assert(H.store.lang == "es", "auto -> es"); script.windowSettings(0.05); assert(H.store.lang == "en", "es -> en"); script.windowSettings(0.05); assert(H.store.lang == "auto", "en -> auto"); pressed.Idioma = nil; H.store.lang = l0
+local vols = {}
+local v = 0
+for _ = 1, 11 do vols[#vols + 1] = v; v = H.cycle({ 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, v) end
+assert(table.concat(vols, ",") == "0,10,20,30,40,50,60,70,80,90,100", "the volume goes 0, 10 ... 100")
+-- sound button walks the list: from 100 it wraps to 0, then 10
+H.store.sound = 100; pressed.Sonido = true; script.windowSettings(0.05); assert(H.store.sound == 0, "100 -> 0"); script.windowSettings(0.05); assert(H.store.sound == 10, "0 -> 10")
+pressed.Sonido = nil; H.store.sound = 100
+-- "Mover ventanas": a test banner in each window, and no radio call
+for _ = 1, 40 do script.update(0.05) end
+local p0 = plays
+pressed.Mover = true; script.windowSettings(0.05); pressed.Mover = nil
+reset(); cur = V(0, 0); depth = 0
+for _ = 1, 60 do script.update(0.05) end
+assert(#H.groups.flags.entries + #H.groups.alerts.entries + #H.groups.info.entries == 3, "moving shows three test banners (a window that is not open hands its one to the main window)")
+assert(plays == p0, "moving makes no sound")
+pressed.Mover = true; script.windowSettings(0.05); pressed.Mover = nil
+for _ = 1, 80 do script.update(0.05) end
+ui.button = function() return false end
 -- ---- groups: the alerts and the info have their own windows; a group whose window is not open puts its banners in the main one ---------------------------------------------------------------------
 H.store.demo = 0
 local G = H.groups
