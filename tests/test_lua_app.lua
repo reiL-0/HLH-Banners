@@ -35,7 +35,7 @@ ui = {
     if code then rec.glyphs[#rec.glyphs + 1] = code; if depth == 0 then rec.unclippedGlyph = rec.unclippedGlyph + 1 end end
   end,
   dummy = function(p) dummies[#dummies + 1] = p end,
-  MediaPlayer = function() return { setVolume = function() end, setCurrentTime = function() end, play = function() plays = plays + 1 end } end,
+  MediaPlayer = function(file) return { setVolume = function() end, setCurrentTime = function() end, play = function() plays = plays + 1; if tostring(file):find("penalty.wav", 1, true) then sirens = (sirens or 0) + 1 end end } end,
   button = function() return false end, text = function() end, sameLine = function() end, separator = function() end,
 }
 assert(loadfile(path))()
@@ -250,10 +250,14 @@ local n0 = plays
 allText = ""
 for _ = 1, 600 do frame(0.05); allText = allText .. "|" .. frameText() end
 assert(allText:find("YELLOW", 1, true) and allText:find("BLUEFLAG", 1, true) and allText:find("WINNER", 1, true), "the demo follows the language")
-H.store.sound = 0
+H.store.sound, H.store.siren = 0, 0
 local n1 = plays
 for _ = 1, 600 do frame(0.05) end
-assert(plays == n1 and n1 > n0, "sound off: no more calls")
+assert(plays == n1 and n1 > n0, "sound and siren off: no more calls")
+H.store.siren = 80   -- 1.6: the penalty siren has its own volume: with the radio off a counted cut still sounds it, and nothing else does
+local n2, s2 = plays, sirens or 0
+for _ = 1, 600 do frame(0.05) end
+assert((sirens or 0) > s2 and plays - n2 == (sirens or 0) - s2, "radio off, siren on: only the siren plays (for penalties): " .. (plays - n2) .. " plays, " .. ((sirens or 0) - s2) .. " sirens")
 H.store.sound = 100
 
 -- a game script's lines take the place of the demo, and a bad payload changes nothing (a script repeats its lines every ~150 ms: here every 3 frames)
@@ -340,23 +344,46 @@ end
 assert(not onlyOk, "a name whose letters all have pictures never needs DirectWrite")
 H.store.glyph = 2
 
--- the settings window: only move windows, size, sound (0..100 in steps of 10) and the audio test; no demo, no diagnostics
+-- the settings window (1.6): move windows, size, sound + its test, penalty siren + its test, language; no demo, no diagnostics; in the language chosen (Auto: both)
 local labels, pressed = {}, {}
 ui.text = function(t) labels[#labels + 1] = t end
 ui.button = function(t) labels[#labels + 1] = t; return pressed[t:match("^%a+")] == true end
 H.store.demo = 0
+H.store.lang = "es"
 script.windowSettings(0.05)
 local blob = table.concat(labels, "\n")
-assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamano", 1, true) and blob:find("Sonido", 1, true) and blob:find("Probar audio", 1, true) and blob:find("Idioma", 1, true), "the five settings are there")
-assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true), "no demo, no diagnostics")
-assert(#labels == 6, "title + five buttons and nothing else: " .. #labels)
-local l0 = H.store.lang; H.store.lang = "auto"; pressed.Idioma = true; script.windowSettings(0.05); assert(H.store.lang == "es", "auto -> es"); script.windowSettings(0.05); assert(H.store.lang == "en", "es -> en"); script.windowSettings(0.05); assert(H.store.lang == "auto", "en -> auto"); pressed.Idioma = nil; H.store.lang = l0
+assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamaño", 1, true) and blob:find("Sonido", 1, true) and blob:find("Sirena de sanción", 1, true) and blob:find("Probar", 1, true) and blob:find("Idioma: Español", 1, true), "the settings, in Spanish: " .. blob)
+assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true) and not blob:find("Size", 1, true), "no demo, no diagnostics, no English: " .. blob)
+assert(#labels == 8, "title + seven buttons and nothing else: " .. #labels)
+labels = {}; H.store.lang = "en"; script.windowSettings(0.05); blob = table.concat(labels, "\n")
+assert(blob:find("Move windows", 1, true) and blob:find("Size", 1, true) and blob:find("Penalty siren", 1, true) and blob:find("Language: English", 1, true) and not blob:find("Sonido", 1, true), "the settings, in English: " .. blob)
+labels = {}; H.store.lang = "auto"; script.windowSettings(0.05); blob = table.concat(labels, "\n")
+assert(blob:find("Sonido / Sound", 1, true) and blob:find("Automatic", 1, true), "Auto shows both languages: " .. blob)
+H.store.lang = "es"
+local l0 = H.store.lang; H.store.lang = "auto"; pressed.Idioma = true; pressed.Language = true; script.windowSettings(0.05); assert(H.store.lang == "es", "auto -> es"); script.windowSettings(0.05); assert(H.store.lang == "en", "es -> en"); script.windowSettings(0.05); assert(H.store.lang == "auto", "en -> auto"); pressed.Idioma = nil; pressed.Language = nil; H.store.lang = l0
 local vols = {}
 local v = 0
 for _ = 1, 11 do vols[#vols + 1] = v; v = H.cycle({ 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, v) end
 assert(table.concat(vols, ",") == "0,10,20,30,40,50,60,70,80,90,100", "the volume goes 0, 10 ... 100")
--- sound button walks the list: from 100 it wraps to 0, then 10
+-- sound button walks the list: from 100 it wraps to 0, then 10; the siren has its own
 H.store.sound = 100; pressed.Sonido = true; script.windowSettings(0.05); assert(H.store.sound == 0, "100 -> 0"); script.windowSettings(0.05); assert(H.store.sound == 10, "0 -> 10")
+pressed.Sonido = nil
+H.store.siren = 80; pressed.Sirena = true; script.windowSettings(0.05); assert(H.store.siren == 90 and H.store.sound == 10, "the siren volume is its own: 80 -> 90, the radio untouched"); pressed.Sirena = nil; H.store.siren = 80
+local sv = sirens or 0; pressed.Probar = true; script.windowSettings(0.05); pressed.Probar = nil
+assert((sirens or 0) == sv + 1, "the siren's test button plays the siren")
+-- what sounds the siren: a counted cut, a penalty, a drive-through, the black flags; a cut under review and the rest do not
+assert(H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "2/3" }) and not H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "EN REVISIÓN · 1/3" }) and not H.isPenalty({ img = "track-limits", title = "TRACK LIMITS", sub = "UNDER REVIEW" }), "only a counted cut")
+local lw = H.store.lang; H.store.lang = "xx"; labels = {}; script.windowSettings(0.05); H.store.lang = lw
+assert(#labels == 8, "an unknown language in an old storage file still draws the menu (both languages)")
+assert(not H.isPenalty({ img = "penalty", title = "PENALIZACIÓN", sub = "EN REVISIÓN" }), "no penalty sounds while it is under review")
+do   -- a cut under review, then counted with the SAME ev: the siren sounds at the count
+  local s0 = sirens or 0
+  H.calls.seen = {}; H.calls.pending = {}; H.store.siren = 80
+  handlers["HLH.Banners.lines"]("id=track-limits;img=track-limits;kind=info;c=0.67,0.28,0.74;title=LIMITES DE PISTA;sub=EN REVISION 0/3;ev=cut1"); for _ = 1, 40 do script.update(0.05) end
+  handlers["HLH.Banners.lines"]("id=track-limits;img=track-limits;kind=info;c=0.9,0.22,0.21;title=LIMITES DE PISTA;sub=1/3;ev=cut1"); for _ = 1, 40 do script.update(0.05) end
+  assert((sirens or 0) == s0 + 1, "the counted cut sounds the siren once: " .. ((sirens or 0) - s0))
+end
+assert(H.isPenalty({ img = "penalty", title = "", sub = "" }) and H.isPenalty({ img = "drive-through-pass", title = "", sub = "" }) and not H.isPenalty({ img = "flag-yellow", title = "", sub = "" }) and not H.isPenalty({ img = "lane-choice", title = "", sub = "" }), "penalties sound it, the rest does not")
 pressed.Sonido = nil; H.store.sound = 100
 -- "Mover ventanas": a test banner in each window, and no radio call
 for _ = 1, 40 do script.update(0.05) end

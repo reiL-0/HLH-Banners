@@ -1,6 +1,6 @@
 -- HLH Banners: a Custom Shaders Patch Lua app. Draws the race-control banners as capsules (an icon badge + a text panel) in a window the driver moves. Its window has none of the game's frame (the
 -- manifest uses the official NO_BACKGROUND / NO_TITLE_BAR / AUTO_RESIZE flags). The app knows no server: it draws the lines a game script sends it (HLH.Banners.lines, see CONTRACT.md) and answers with its
--- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.3.
+-- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.6.
 --   banner kinds: "info" folds its text to the icon after 5 s, "action" keeps it while it applies, "sticky" stays until the script stops sending it.
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
@@ -128,7 +128,7 @@ end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
 local SCALES, VOLUMES, LANGS, ROWS, HOLDS = { 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }, { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, { "auto", "es", "en" }, { 3, 4, 5, 6, 8, 12 }, { 3, 5, 8, 10 }
-local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, demo = 0, dev = 0, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
+local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, siren = 80, demo = 0, dev = 0, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts; reserve: 1 = the window always has the room of the whole grid (it never has to grow), 0 = it fits what is on screen; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
@@ -142,15 +142,22 @@ local clock, demoT = 0, 0
 local moving = false   -- "Mover ventanas": one test banner in each window so the driver can find and drag it (no radio call); never saved, so it cannot stay on by mistake
 -- The banners are split in groups, each one its own window the driver moves, scales and switches on or off by itself: `flags` (the flag of the track, the winner: the main window), `alerts` (what is meant for
 -- THIS driver and urgent: blue flag, danger ahead, give the place back, penalties) and `info` (track limits, pit lane, restarts). A group whose window is not open puts its banners in the main one.
-local ALERT_IMG = { ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true }
-local INFO_IMG = { ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true }
+local ALERT_IMG = { ["penalty"] = true, ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true }
+local INFO_IMG = { ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true }
 local function groupOf(img) return ALERT_IMG[img] and "alerts" or INFO_IMG[img] and "info" or "flags" end
 local function newGroup() return { stack = newStack(), entries = {}, colPos = {}, drawnAt = -1e9 } end   -- entries: what is drawn this frame; colPos: where each column glides to
 local groups = { flags = newGroup(), alerts = newGroup(), info = newGroup() }
 local incoming, incomingAt = nil, -1e9   -- the lines a game script sent, and when
 local aliveAt, langAt, lastLang = 0, 0, nil
 local calls = { pending = {}, nextAt = 0, seen = {} }   -- the radio calls to play, one after another
-local audio = { status = "not tried", player = nil }
+local audio = { status = "not tried", player = nil, siren = nil }
+-- 1.6: a penalty (a cut counted, a drive-through, a time penalty, the black or the black-and-white flag) plays its own siren instead of the radio call, at its own volume (store.siren)
+local PENALTY_IMG = { ["penalty"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["flag-black"] = true, ["flag-bw"] = true, ["track-limits"] = true }
+local function isPenalty(l)
+  if not PENALTY_IMG[l.img] then return false end
+  local t = (l.title .. " " .. l.sub):upper()
+  return not (t:find("REVISI", 1, true) or t:find("REVIEW", 1, true))   -- (under review is not a penalty yet: a cut, or any penalty, sounds only once it is counted)
+end
 local stat = { dwLines = 0, dwLast = 0, frames = 0, time = 0, fps = 0, worst = 0, worstNow = 0, created = 0, imgs = 0, imgsLast = 0, winCalls = 0, winRate = 0, delay = nil, delayMax = 0 }   -- measured by the app itself, from the time the game gives it each frame
 local seenWin = { need = nil, got = nil, drawn = 0, maxDrawn = 0 }   -- what the banners window asked for and what the game gave it (diagnostics)
 
@@ -204,16 +211,18 @@ local function demoLines(t)
 end
 
 -- ---- audio: the radio call of every new banner, in a queue so two that arrive together do not overlap -----------------------------------------------------------------------------------
-local function playRadio()
+local function play(slot, file, volume)   -- one player per sound, made the first time it is needed
   if not FOLDER then audio.status = "no app folder" return end
   local ok, err = pcall(function()
-    if not audio.player then audio.player = ui.MediaPlayer(FOLDER .. "/radio.wav") end
-    audio.player:setVolume(store.sound / 100)
-    pcall(function() audio.player:setCurrentTime(0) end)
-    audio.player:play()
+    if not audio[slot] then audio[slot] = ui.MediaPlayer(FOLDER .. "/" .. file) end
+    audio[slot]:setVolume(volume / 100)
+    pcall(function() audio[slot]:setCurrentTime(0) end)
+    audio[slot]:play()
   end)
   audio.status = ok and "played" or ("error: " .. tostring(err))
 end
+local function playRadio() play("player", "radio.wav", store.sound) end
+local function playSiren() play("siren", "penalty.wav", store.siren) end
 
 local function queueCalls(lines)
   local seen = calls.seen
@@ -225,10 +234,11 @@ local function queueCalls(lines)
   for _, id in ipairs(order) do
     local l = last[id]
     ids[l.id] = true
-    local key = l.img .. "|" .. tostring(l.ev)
+    local key = l.img .. "|" .. tostring(l.ev) .. (isPenalty(l) and "|p" or "")   -- (a cut under review that becomes counted keeps its ev: the penalty mark makes it new, so the siren sounds)
     if seen[l.id] ~= key then
       seen[l.id] = key
-      if store.sound > 0 then calls.pending[#calls.pending + 1] = l.id end
+      local siren = isPenalty(l) and store.siren > 0
+      if siren or store.sound > 0 then calls.pending[#calls.pending + 1] = { id = l.id, siren = siren } end
     end
   end
   for id in pairs(seen) do if not ids[id] then seen[id] = nil end end
@@ -330,7 +340,8 @@ local function glyphY(capTop, size) return capTop - (ASC - CAP) * size end
 
 local allGlyphs = {}   -- the pictures the mode in use may draw (and the icons), asked for a few per frame so they are loaded before they are needed
 local ICON_NAMES = { "drive-through-pass", "drive-through-pits", "drs-off", "drs-on", "flag-black", "flag-blue", "flag-bw", "flag-checkered", "flag-fcy", "flag-green", "flag-meatball", "flag-red", "flag-vsc", "flag-white", "flag-yellow",
-                     "flag-yellow2", "free-pass", "give-back", "one-to-go", "pace-car", "pits-closed", "pits-open", "restart-lap", "track-limits", "two-to-go", "wave-around", "winner" }
+                     "flag-yellow2", "free-pass", "give-back", "one-to-go", "pace-car", "pits-closed", "pits-open", "restart-lap", "track-limits", "two-to-go", "wave-around", "winner",
+                     "danger-ahead", "neutral-grace", "frozen-order", "form-up", "penalty", "pit-limit", "lane-choice", "single-file" }
 local preload = { i = 0, ready = 0, mode = nil }
 local function rebuildPreload()
   allGlyphs = {}
@@ -407,7 +418,10 @@ function script.update(dt)
   else lines = {} end
   queueCalls(lines)
   if moving then local all = {}; for _, l in ipairs(lines) do all[#all + 1] = l end; for _, l in ipairs(moveLines()) do all[#all + 1] = l end; lines = all end   -- (after queueCalls: no sound)
-  if #calls.pending > 0 and clock >= calls.nextAt then table.remove(calls.pending, 1); calls.nextAt = clock + 0.4; playRadio() end
+  if #calls.pending > 0 and clock >= calls.nextAt then
+    local c = table.remove(calls.pending, 1)
+    if c.siren then calls.nextAt = clock + 1.2; playSiren() else calls.nextAt = clock + 0.4; playRadio() end   -- (the siren is longer: the next call waits for it)
+  end
   local per = { flags = {}, alerts = {}, info = {} }
   for _, l in ipairs(lines) do
     local g = l.grp or groupOf(l.img)
@@ -625,17 +639,33 @@ function script.windowDelta(dt)
 end
 
 -- ---- the settings window ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- 1.6: the menu in the language chosen in it (Auto shows both, Spanish / English: the app does not know the driver's account language)
+local MENU = {
+  es = { move = "Mover ventanas", on = "on (arrastra y apaga)", size = "Tamaño", sound = "Sonido", siren = "Sirena de sanción", test = "Probar", lang = "Idioma",
+         langs = { auto = "Automático", es = "Español", en = "English" } },
+  en = { move = "Move windows", on = "on (drag, then switch off)", size = "Size", sound = "Sound", siren = "Penalty siren", test = "Test", lang = "Language",
+         langs = { auto = "Automatic", es = "Español", en = "English" } },
+}
+local function menu(key)
+  if store.lang == "es" or store.lang == "en" then return MENU[store.lang][key] end
+  local es, en = MENU.es[key], MENU.en[key]
+  return es == en and es or (es .. " / " .. en)
+end
+local function pct(v) return v == 0 and "off" or (v .. "%") end
+
 function script.windowSettings(dt)
-  ui.text("HLH Banners")
-  if ui.button("Mover ventanas: " .. (moving and "on (arrastra y apaga)" or "off")) then moving = not moving; demoT = 0 end
-  if ui.button("Tamano: " .. math.floor(store.scale * 100 + 0.5) .. "%") then store.scale = cycle(SCALES, store.scale) end
+  ui.text("HLH Banners 1.6")
+  if ui.button(menu("move") .. ": " .. (moving and menu("on") or "off")) then moving = not moving; demoT = 0 end
+  if ui.button(menu("size") .. ": " .. math.floor(store.scale * 100 + 0.5) .. "%") then store.scale = cycle(SCALES, store.scale) end
+  if ui.button(menu("sound") .. ": " .. pct(store.sound)) then store.sound = cycle(VOLUMES, store.sound) end
   ui.sameLine()
-  if ui.button("Sonido: " .. (store.sound == 0 and "off" or (store.sound .. "%"))) then store.sound = cycle(VOLUMES, store.sound) end
+  if ui.button(menu("test") .. "##radio") then playRadio() end
+  if ui.button(menu("siren") .. ": " .. pct(store.siren)) then store.siren = cycle(VOLUMES, store.siren) end
   ui.sameLine()
-  if ui.button("Probar audio") then playRadio() end
-  ui.sameLine()
-  if ui.button("Idioma: " .. store.lang) then store.lang = cycle(LANGS, store.lang) end
+  if ui.button(menu("test") .. "##siren") then playSiren() end
+  local names = (store.lang == "es" or store.lang == "en") and MENU[store.lang].langs or MENU.en.langs
+  if ui.button(menu("lang") .. ": " .. (names[store.lang] or store.lang)) then store.lang = cycle(LANGS, store.lang) end
 end
 
-if _G.__HLH_TEST then _G.__hlh = { parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio,
+if _G.__HLH_TEST then _G.__hlh = { parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio, isPenalty = isPenalty, menu = menu, playSiren = playSiren,
                                     KEYS = { KEY_LINES, KEY_LANG, KEY_ALIVE }, cycle = cycle, fullWidth = fullWidth, capWidth = capWidth, demoLines = demoLines, HOLDS = HOLDS } end
