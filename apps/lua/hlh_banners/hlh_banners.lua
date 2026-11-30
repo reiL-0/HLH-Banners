@@ -5,7 +5,7 @@
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
 
-local KEY_LINES, KEY_LANG, KEY_ALIVE, KEY_DELTA = "HLH.Banners.lines", "HLH.Banners.lang", "HLH.Banners.alive", "HLH.Delta.state"
+local KEY_LINES, KEY_LANG, KEY_ALIVE, KEY_DELTA, KEY_UNITS = "HLH.Banners.lines", "HLH.Banners.lang", "HLH.Banners.alive", "HLH.Delta.state", "HLH.Banners.units"
 
 local function safe(f, ...)
   local ok, r = pcall(f, ...)
@@ -128,11 +128,15 @@ end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
 local SCALES, VOLUMES, LANGS, ROWS, HOLDS = { 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }, { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, { "auto", "es", "en" }, { 3, 4, 5, 6, 8, 12 }, { 3, 5, 8, 10 }
-local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, siren = 80, demo = 0, dev = 0, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
+local UNITS = { "kmh", "mph" }   -- 1.6.1: the speeds of the banners (the script converts its texts; the delta window, its limit)
+local DEFAULTS = { lang = "auto", units = "kmh", scale = 1.25, sound = 100, siren = 80, demo = 0, dev = 0, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts; reserve: 1 = the window always has the room of the whole grid (it never has to grow), 0 = it fits what is on screen; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
 store.demo = 0   -- (no button turns it on any more: an install that left it on in an early version looped banners, blue flag included, on every server)
+local function limText(kmh, en)   -- the speed limit of a delta by speed (the contract sends km/h): in the driver's unit, a whole number
+  return (en and "LIMIT " or "LIMITE ") .. (store.units == "mph" and (math.floor(kmh * 0.621371 + 0.5) .. " MPH") or (kmh .. " KM/H"))
+end
 local function cycle(list, cur) for i, v in ipairs(list) do if v == cur then return list[i % #list + 1] end end return list[1] end
 
 local FOLDER = safe(function() return ac.getFolder(ac.FolderID.ScriptOrigin) end)   -- the app's own folder (icons, typeface, radio sound)
@@ -149,7 +153,7 @@ local function groupOf(img) return ALERT_IMG[img] and "alerts" or INFO_IMG[img] 
 local function newGroup() return { stack = newStack(), entries = {}, colPos = {}, drawnAt = -1e9 } end   -- entries: what is drawn this frame; colPos: where each column glides to
 local groups = { flags = newGroup(), alerts = newGroup(), info = newGroup() }
 local incoming, incomingAt = nil, -1e9   -- the lines a game script sent, and when
-local aliveAt, langAt, lastLang = 0, 0, nil
+local aliveAt, langAt, lastLang, lastUnits = 0, 0, nil, nil
 local calls = { pending = {}, nextAt = 0, seen = {} }   -- the radio calls to play, one after another
 local audio = { status = "not tried", player = nil, siren = nil }
 -- 1.6: a penalty (a cut counted, a drive-through, a time penalty, the black or the black-and-white flag) plays its own siren instead of the radio call, at its own volume (store.siren)
@@ -446,7 +450,7 @@ function script.update(dt)
       broadcast(KEY_ALIVE, table.concat(open, ","))
     end
   end
-  if store.lang ~= lastLang or clock - langAt >= 2 then langAt, lastLang = clock, store.lang; broadcast(KEY_LANG, store.lang) end
+  if store.lang ~= lastLang or store.units ~= lastUnits or clock - langAt >= 2 then langAt, lastLang, lastUnits = clock, store.lang, store.units; broadcast(KEY_LANG, store.lang); broadcast(KEY_UNITS, store.units == "mph" and "mph" or "kmh") end
 end
 
 -- ---- drawing: ImGui through CSP's ui.*, inside the window's own area -----------------------------------------------------------------------------------------------------------------------------
@@ -611,7 +615,7 @@ local function renderDelta(x0, allowDemo)
     end
     local hint = data.j < -data.tol and (en and "SLOW DOWN" or "REDUCE") or data.j < 0.15 and (en and "AT THE LIMIT" or "AL LIMITE") or ""
     drawGlyphText(x0.x + 12 * k, x0.y + 82 * k, hint, "s", 11 * k, rgbm(col[1], col[2], col[3], 1), 1e9, false)
-    local st = data.lim > 0 and ((en and "LIMIT " or "LIMITE ") .. data.lim .. " KM/H") or ((en and "STRIKES " or "AVISOS ") .. data.n .. "/" .. data.need)   -- (a delta by speed shows the limit; one by sectors, its strikes)
+    local st = data.lim > 0 and limText(data.lim, en) or ((en and "STRIKES " or "AVISOS ") .. data.n .. "/" .. data.need)   -- (a delta by speed shows the limit; one by sectors, its strikes)
     drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, data.lim > 0 and rgbm(1, 1, 1, 1) or rgbm(0.68, 0.71, 0.76, 1), 1e9, false)
     if clip then ui.popClipRect() end
     return W, Hh
@@ -645,9 +649,9 @@ end
 -- ---- the settings window ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 1.6: the menu in the language chosen in it (Auto shows both, Spanish / English: the app does not know the driver's account language)
 local MENU = {
-  es = { move = "Mover ventanas", on = "on (arrastra y apaga)", size = "Tamaño", sound = "Sonido", siren = "Sirena de sanción", test = "Probar", lang = "Idioma",
+  es = { move = "Mover ventanas", on = "on (arrastra y apaga)", size = "Tamaño", sound = "Sonido", siren = "Sirena de sanción", test = "Probar", lang = "Idioma", units = "Velocidad",
          langs = { auto = "Automático", es = "Español", en = "English" } },
-  en = { move = "Move windows", on = "on (drag, then switch off)", size = "Size", sound = "Sound", siren = "Penalty siren", test = "Test", lang = "Language",
+  en = { move = "Move windows", on = "on (drag, then switch off)", size = "Size", sound = "Sound", siren = "Penalty siren", test = "Test", lang = "Language", units = "Speed",
          langs = { auto = "Automatic", es = "Español", en = "English" } },
 }
 local function menu(key)
@@ -669,7 +673,8 @@ function script.windowSettings(dt)
   if ui.button(menu("test") .. "##siren") then playSiren() end
   local names = (store.lang == "es" or store.lang == "en") and MENU[store.lang].langs or MENU.en.langs
   if ui.button(menu("lang") .. ": " .. (names[store.lang] or store.lang)) then store.lang = cycle(LANGS, store.lang) end
+  if ui.button(menu("units") .. ": " .. (store.units == "mph" and "mph" or "km/h")) then store.units = cycle(UNITS, store.units) end
 end
 
-if _G.__HLH_TEST then _G.__hlh = { parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio, isPenalty = isPenalty, menu = menu, playSiren = playSiren,
-                                    KEYS = { KEY_LINES, KEY_LANG, KEY_ALIVE }, cycle = cycle, fullWidth = fullWidth, capWidth = capWidth, demoLines = demoLines, HOLDS = HOLDS } end
+if _G.__HLH_TEST then _G.__hlh = { limText = limText, parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio, isPenalty = isPenalty, menu = menu, playSiren = playSiren,
+                                    KEYS = { KEY_LINES, KEY_LANG, KEY_ALIVE, KEY_UNITS }, cycle = cycle, fullWidth = fullWidth, capWidth = capWidth, demoLines = demoLines, HOLDS = HOLDS } end

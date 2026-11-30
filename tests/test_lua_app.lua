@@ -300,6 +300,9 @@ assert(H.parseLines("id=../evil;img=x;kind=info;c=1,1,1") == nil, "refused whole
 local alive, lang = 0, 0
 for _, m in ipairs(bcast) do if m[1] == "HLH.Banners.alive" then alive = alive + 1 elseif m[1] == "HLH.Banners.lang" then lang = lang + 1 end end
 assert(alive > 20 and lang >= 1, "answers: heartbeat " .. alive .. ", language " .. lang)
+local units = nil
+for _, m in ipairs(bcast) do if m[1] == "HLH.Banners.units" then units = m[2] end end
+assert(units == "kmh", "and the speed unit with the language (km/h by default): " .. tostring(units))
 for _ = 1, 12 do script.update(0.05) end   -- (a half-second of grace after the last time the window was drawn)
 bcast = {}
 for _ = 1, 60 do script.update(0.05) end   -- the window is not drawn any more (hidden or closed): no heartbeat, so the game script draws the banners itself
@@ -363,7 +366,7 @@ script.windowSettings(0.05)
 local blob = table.concat(labels, "\n")
 assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamaño", 1, true) and blob:find("Sonido", 1, true) and blob:find("Sirena de sanción", 1, true) and blob:find("Probar", 1, true) and blob:find("Idioma: Español", 1, true), "the settings, in Spanish: " .. blob)
 assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true) and not blob:find("Size", 1, true), "no demo, no diagnostics, no English: " .. blob)
-assert(#labels == 8, "title + seven buttons and nothing else: " .. #labels)
+assert(#labels == 9 and blob:find("Velocidad: km/h", 1, true), "title + eight buttons (1.6.1: the speed unit) and nothing else: " .. #labels)
 labels = {}; H.store.lang = "en"; script.windowSettings(0.05); blob = table.concat(labels, "\n")
 assert(blob:find("Move windows", 1, true) and blob:find("Size", 1, true) and blob:find("Penalty siren", 1, true) and blob:find("Language: English", 1, true) and not blob:find("Sonido", 1, true), "the settings, in English: " .. blob)
 labels = {}; H.store.lang = "auto"; script.windowSettings(0.05); blob = table.concat(labels, "\n")
@@ -383,7 +386,10 @@ assert((sirens or 0) == sv + 1, "the siren's test button plays the siren")
 -- what sounds the siren: a counted cut, a penalty, a drive-through, the black flags; a cut under review and the rest do not
 assert(H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "2/3" }) and not H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "EN REVISIÓN · 1/3" }) and not H.isPenalty({ img = "track-limits", title = "TRACK LIMITS", sub = "UNDER REVIEW" }), "only a counted cut")
 local lw = H.store.lang; H.store.lang = "xx"; labels = {}; script.windowSettings(0.05); H.store.lang = lw
-assert(#labels == 8, "an unknown language in an old storage file still draws the menu (both languages)")
+assert(#labels == 9, "an unknown language in an old storage file still draws the menu (both languages)")
+H.store.units = "kmh"; pressed.Velocidad = true; script.windowSettings(0.05); assert(H.store.units == "mph", "km/h -> mph"); script.windowSettings(0.05); assert(H.store.units == "kmh", "mph -> km/h"); pressed.Velocidad = nil
+H.store.units = "mph"; assert(H.limText(80, false) == "LIMITE 50 MPH" and H.limText(60, true) == "LIMIT 37 MPH", "the delta's limit in whole mph: " .. H.limText(80, false))
+H.store.units = "kmh"; assert(H.limText(80, false) == "LIMITE 80 KM/H", "and in km/h as the script sent it")
 assert(not H.isPenalty({ img = "penalty", title = "PENALIZACIÓN", sub = "EN REVISIÓN" }), "no penalty sounds while it is under review")
 do   -- a cut under review, then counted with the SAME ev: the siren sounds at the count
   local s0 = sirens or 0

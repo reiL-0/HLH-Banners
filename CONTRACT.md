@@ -30,6 +30,7 @@ id=flag;img=flag-yellow;kind=info;c=1,0.757,0.027;title=AMARILLA;sub=PRECAUCION 
 - `HLH.Banners.alive` (every 0.25 s, **only while the main banners window is being drawn**; the payload lists the windows open, e.g. `flags,alerts`): the script keeps drawing the banners itself unless this beats (the window can be hidden, closed, or the app not installed).
 - `HLH.Banners.lang` (every 2 s and when it changes): `auto` | `es` | `en`, the driver's choice in the app's settings window. `auto` = the script uses its own (the account's language, else Spanish);
   otherwise the script asks its server for that language.
+- `HLH.Banners.units` (1.6.1, sent with the language): `kmh` | `mph`, the driver's choice. The script writes the speeds of its texts in that unit, whole numbers (`53 mph`, never `52.82`), the ones its server sends too; an older script ignores it and stays in km/h. `HLH.Delta.state` stays in km/h: the app converts its `lim`.
 
 ## What the script may NOT make the app do
 Open a file named by it, build a URL, run anything, write anything. The icon is chosen by name among the files the app ships.
