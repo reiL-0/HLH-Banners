@@ -420,7 +420,7 @@ function script.update(dt)
   if moving then local all = {}; for _, l in ipairs(lines) do all[#all + 1] = l end; for _, l in ipairs(moveLines()) do all[#all + 1] = l end; lines = all end   -- (after queueCalls: no sound)
   if #calls.pending > 0 and clock >= calls.nextAt then
     local c = table.remove(calls.pending, 1)
-    if c.siren then calls.nextAt = clock + 1.2; playSiren() else calls.nextAt = clock + 0.4; playRadio() end   -- (the siren is longer: the next call waits for it)
+    if c.siren then calls.nextAt = clock + 1.5; playSiren() else calls.nextAt = clock + 0.4; playRadio() end   -- (the siren is longer: the next call waits for it; penalty.wav lasts 1.5 s)
   end
   local per = { flags = {}, alerts = {}, info = {} }
   for _, l in ipairs(lines) do
