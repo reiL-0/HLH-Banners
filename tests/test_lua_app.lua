@@ -191,7 +191,7 @@ local function layout(rows)
   return maxH, maxW, maxX, maxN
 end
 local h3, w3, x3, n3 = layout(3)
-assert(h3 <= 3 * 64 + 3, "three rows at most: " .. h3)
+assert(h3 <= 4 * 64 + 3, "three rows at most (and, 1.7, the room of one more under them): " .. h3)
 assert(x3 > 100 and n3 >= 8, "the rest start a new column to the right, and all eight are drawn: x=" .. x3 .. " n=" .. n3)
 local h12, w12, x12, n12 = layout(12)
 assert(x12 < 30 and n12 >= 8 and h12 >= 7 * 64, "twelve rows: a single column of eight: x=" .. x12 .. " h=" .. h12)
@@ -212,9 +212,54 @@ local function sizes(reserve)
   return n, covered
 end
 local nRes, covRes = sizes(1)
-assert(nRes == 1 and covRes, "reserved: one size on every frame, and it covers everything drawn: " .. nRes)
+assert(covRes, "reserved: it covers everything drawn")
 local nFit = sizes(0)
 assert(nFit > 3, "fitted: the size follows the banners: " .. nFit)
+
+-- 1.7: the window is compact (the room of what is on screen and one more banner, not the whole grid of 8 in two columns of 400 px: «a giant square»)
+do
+  H.store.reserve, H.store.demo, H.store.rows, H.store.scale = 1, 0, 8, 1
+  local function send(payload) handlers["HLH.Banners.lines"](payload) end
+  for i = 1, 60 do if i % 3 == 1 then send("id=a;img=flag-yellow;kind=info;c=1,0.7,0;title=AMARILLA;sub=PRECAUCION EN PISTA;ev=1") end; frame(0.05) end
+  assert(dummies[1].x <= 320 and cur.y <= 2 * 64 + 2, "one banner: a window of one banner and the room of the next: " .. dummies[1].x .. "x" .. cur.y)
+  -- a penalty goes to the messages window (whatever grp the hub of 1.6 sent) and its long reason wraps: a taller capsule, not a giant one
+  local PEN = "id=pen;img=penalty;kind=action;c=0.74,0.74,0.74;title=PENALIZACION;sub=NO RESPETASTE EL RITMO DE VSC (0.42 S DE MAS) - DRIVE-THROUGH (3 VUELTAS);ev=1;grp=flags"
+  local inFlags, inMsgs, maxW, maxH = false, false, 0, 0
+  for i = 1, 60 do
+    if i % 3 == 1 then send(PEN) end
+    frame(0.05)
+    script.windowMessages(0.05)
+    for _, e in ipairs(H.groups.msgs.entries) do if e.id == "pen" then inMsgs = true end end
+    if i > 35 then for _, e in ipairs(H.groups.flags.entries) do if e.id == "pen" then inFlags = true end end end   -- (the first frames, before the messages window has been drawn once, the main one takes it)
+    for _, r in ipairs(rec.rects) do maxW = math.max(maxW, r[2].x - r[1].x); maxH = math.max(maxH, r[2].y - r[1].y) end
+  end
+  assert(inMsgs and not inFlags, "a penalty is drawn in the messages window")
+  assert(maxW < 360 and maxH > 56 + 13, "its reason wraps: a capsule " .. maxW .. " wide and " .. maxH .. " tall")
+  local w = H.wrapSub("NO RESPETASTE EL RITMO DE VSC (IBA 0.42 S MAS RAPIDO DE LO PERMITIDO) - DRIVE-THROUGH (3 VUELTAS)")
+  assert(#w >= 3 and #w <= 4, "wrapped in a few lines: " .. #w)
+  for _, t in ipairs(w) do assert(#t <= 30, "each line fits: " .. t) end
+  assert(#H.wrapSub("RITMO 60 KM/H") == 1 and #H.wrapSub("") == 1, "a short line stays one line")
+  assert(H.wrapSub("ÑÑÑÑÑÑÑÑÑÑ ÑÑÑÑÑÑÑÑÑÑ ÑÑÑÑÑÑÑ")[2] == nil, "letters, not bytes: 28 accented letters are one line")
+  -- horizontal: one row, left to right
+  for i = 1, 60 do if i % 3 == 1 then send("id=a;img=flag-yellow;kind=action;c=1,0.7,0;title=A;sub=B;ev=1\nid=b;img=flag-red;kind=action;c=1,0,0;title=C;sub=D;ev=1") end; H.store.rows = 1; frame(0.05) end
+  local ys, xs = {}, {}
+  for _, r in ipairs(rec.rects) do ys[#ys + 1] = r[1].y; xs[#xs + 1] = r[1].x end
+  table.sort(ys); table.sort(xs)
+  assert(ys[#ys] - ys[1] < 20 and xs[#xs] - xs[1] > 50, "horizontal: side by side in one row")
+  -- and never on top of each other while one opens (the column after it moves right at once)
+  local over = false
+  for i = 1, 60 do
+    if i % 3 == 1 then send("id=a;img=flag-yellow;kind=action;c=1,0.7,0;title=AMARILLA LARGA;sub=PRECAUCION EN PISTA;ev=1\nid=b;img=flag-red;kind=action;c=1,0,0;title=C;sub=D;ev=1\nid=c;img=flag-blue;kind=action;c=0,0,1;title=E;sub=F;ev=" .. (i < 30 and 1 or 2)) end
+    frame(0.05)
+    local caps = {}
+    for j = 1, #rec.rects, 3 do caps[#caps + 1] = rec.rects[j] end   -- (each capsule draws its panel, its border, its badge)
+    table.sort(caps, function(p1, p2) return p1[1].x < p2[1].x end)
+    for j = 2, #caps do if caps[j][1].x < caps[j - 1][2].x - 1 then over = true end end
+  end
+  assert(not over, "horizontal: no capsule over the one before it")
+  for i = 1, 60 do if i % 3 == 1 then send("") end; frame(0.05) end
+  H.store.rows, H.store.scale = 5, 1.25
+end
 H.store.reserve, H.store.rows, H.store.demo = 1, 5, 1
 
 -- the next column glides to close the gap when a capsule of the first one folds to icon: four fixed banners in two columns of two; the widest (the first) folds its text at ~5.5 s
@@ -363,7 +408,8 @@ script.windowSettings(0.05)
 local blob = table.concat(labels, "\n")
 assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamaño", 1, true) and blob:find("Sonido", 1, true) and blob:find("Sirena de sanción", 1, true) and blob:find("Probar", 1, true) and blob:find("Idioma: Español", 1, true), "the settings, in Spanish: " .. blob)
 assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true) and not blob:find("Size", 1, true), "no demo, no diagnostics, no English: " .. blob)
-assert(#labels == 8, "title + seven buttons and nothing else: " .. #labels)
+assert(#labels == 9, "title + eight buttons and nothing else: " .. #labels)
+assert(blob:find("Orientación: vertical", 1, true), "1.7: the layout button, vertical by default: " .. blob)
 labels = {}; H.store.lang = "en"; script.windowSettings(0.05); blob = table.concat(labels, "\n")
 assert(blob:find("Move windows", 1, true) and blob:find("Size", 1, true) and blob:find("Penalty siren", 1, true) and blob:find("Language: English", 1, true) and not blob:find("Sonido", 1, true), "the settings, in English: " .. blob)
 labels = {}; H.store.lang = "auto"; script.windowSettings(0.05); blob = table.concat(labels, "\n")
@@ -383,7 +429,7 @@ assert((sirens or 0) == sv + 1, "the siren's test button plays the siren")
 -- what sounds the siren: a counted cut, a penalty, a drive-through, the black flags; a cut under review and the rest do not
 assert(H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "2/3" }) and not H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "EN REVISIÓN · 1/3" }) and not H.isPenalty({ img = "track-limits", title = "TRACK LIMITS", sub = "UNDER REVIEW" }), "only a counted cut")
 local lw = H.store.lang; H.store.lang = "xx"; labels = {}; script.windowSettings(0.05); H.store.lang = lw
-assert(#labels == 8, "an unknown language in an old storage file still draws the menu (both languages)")
+assert(#labels == 9, "an unknown language in an old storage file still draws the menu (both languages)")
 assert(not H.isPenalty({ img = "penalty", title = "PENALIZACIÓN", sub = "EN REVISIÓN" }), "no penalty sounds while it is under review")
 do   -- a cut under review, then counted with the SAME ev: the siren sounds at the count
   local s0 = sirens or 0
@@ -400,7 +446,7 @@ local p0 = plays
 pressed.Mover = true; script.windowSettings(0.05); pressed.Mover = nil
 reset(); cur = V(0, 0); depth = 0
 for _ = 1, 60 do script.update(0.05) end
-assert(#H.groups.flags.entries + #H.groups.alerts.entries + #H.groups.info.entries == 3, "moving shows three test banners (a window that is not open hands its one to the main window)")
+assert(#H.groups.flags.entries + #H.groups.alerts.entries + #H.groups.info.entries + #H.groups.msgs.entries == 4, "moving shows four test banners (1.7: the messages window too) (a window that is not open hands its one to the main window)")
 assert(plays == p0, "moving makes no sound")
 pressed.Mover = true; script.windowSettings(0.05); pressed.Mover = nil
 for _ = 1, 80 do script.update(0.05) end

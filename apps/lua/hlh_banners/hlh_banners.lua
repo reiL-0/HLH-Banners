@@ -1,6 +1,6 @@
 -- HLH Banners: a Custom Shaders Patch Lua app. Draws the race-control banners as capsules (an icon badge + a text panel) in a window the driver moves. Its window has none of the game's frame (the
 -- manifest uses the official NO_BACKGROUND / NO_TITLE_BAR / AUTO_RESIZE flags). The app knows no server: it draws the lines a game script sends it (HLH.Banners.lines, see CONTRACT.md) and answers with its
--- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.6.1.
+-- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.7.
 --   banner kinds: "info" folds its text to the icon after 5 s, "action" keeps it while it applies, "sticky" stays until the script stops sending it.
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
@@ -84,7 +84,7 @@ end
 -- ---- what a game script may send: one banner per line "id=..;img=..;kind=..;c=r,g,b;title=..;sub=..;ev=.." ----------------------------------------------------------------------------
 -- Validated like the Python app's ipc.py: an icon name is letters, digits and dashes only (it is looked up in the app's own folder, never a path or a URL), a short text, nothing else.
 local KINDS = { info = true, action = true, sticky = true }
-local GROUPS = { flags = true, alerts = true, info = true }   -- `grp`: which window a banner belongs to (optional: a line without it goes by its icon, see groupOf)
+local GROUPS = { flags = true, alerts = true, info = true, msgs = true }   -- `grp`: which window a banner belongs to (optional: a line without it goes by its icon, see groupOf)
 local MAX_LINES, MAX_TEXT = 8, 80
 local function parseLines(payload)
   if type(payload) ~= "string" or #payload > 4096 then return nil end
@@ -128,9 +128,9 @@ end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
 local SCALES, VOLUMES, LANGS, ROWS, HOLDS = { 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }, { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, { "auto", "es", "en" }, { 3, 4, 5, 6, 8, 12 }, { 3, 5, 8, 10 }
-local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, siren = 80, demo = 0, dev = 0, glyph = 2, rows = 5, reserve = 1, info = 0, hold = 5 }
+local DEFAULTS = { lang = "auto", scale = 1.0, sound = 100, siren = 80, demo = 0, dev = 0, glyph = 2, rows = 8, reserve = 1, info = 0, hold = 5 }
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
--- rows: banners per column before a new column starts; reserve: 1 = the window always has the room of the whole grid (it never has to grow), 0 = it fits what is on screen; hold: seconds info cards keep their text before folding
+-- rows: banners per column before a new column starts (1.7: 8 = vertical, one column top to bottom; 1 = horizontal, one row left to right: the «Orientación» button); reserve: 1 = the window has the room of what is on screen with its text out and one more banner (1.7; before, the whole grid), 0 = it fits what is drawn; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
 store.demo = 0   -- (no button turns it on any more: an install that left it on in an early version looped banners, blue flag included, on every server)
 local function cycle(list, cur) for i, v in ipairs(list) do if v == cur then return list[i % #list + 1] end end return list[1] end
@@ -145,9 +145,12 @@ local moving = false   -- "Mover ventanas": one test banner in each window so th
 -- THIS driver and urgent: blue flag, danger ahead, give the place back, penalties) and `info` (track limits, pit lane, restarts). A group whose window is not open puts its banners in the main one.
 local ALERT_IMG = { ["penalty"] = true, ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true }
 local INFO_IMG = { ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true, ["rolling-start"] = true }
-local function groupOf(img) return ALERT_IMG[img] and "alerts" or INFO_IMG[img] and "info" or "flags" end
+-- 1.7: a fourth window, `msgs`, for the banners that carry a long reason (a penalty, a drive-through): their text wraps there instead of making one giant capsule. Chosen by the icon, whatever `grp`
+-- the script sent (the hub of 1.6 sends grp=flags for a penalty).
+local MSG_IMG = { ["penalty"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true }
+local function groupOf(img) return MSG_IMG[img] and "msgs" or ALERT_IMG[img] and "alerts" or INFO_IMG[img] and "info" or "flags" end
 local function newGroup() return { stack = newStack(), entries = {}, colPos = {}, drawnAt = -1e9 } end   -- entries: what is drawn this frame; colPos: where each column glides to
-local groups = { flags = newGroup(), alerts = newGroup(), info = newGroup() }
+local groups = { flags = newGroup(), alerts = newGroup(), info = newGroup(), msgs = newGroup() }
 local incoming, incomingAt = nil, -1e9   -- the lines a game script sent, and when
 local aliveAt, langAt, lastLang = 0, 0, nil
 local calls = { pending = {}, nextAt = 0, seen = {} }   -- the radio calls to play, one after another
@@ -194,10 +197,11 @@ local function manyLines(t)
 end
 
 local MOVE_TEXT = { es = { "VENTANA DE PRUEBA", "ARRASTRALA Y APAGA" }, en = { "TEST WINDOW", "DRAG IT, THEN TURN OFF" } }
-local function moveLines()   -- one per window (flags, alerts, info); they are not passed to queueCalls: moving makes no sound
+local function moveLines()   -- one per window (flags, alerts, info, msgs); they are not passed to queueCalls: moving makes no sound
   local tx = MOVE_TEXT[store.lang == "en" and "en" or "es"]
-  local function ln(id, img, c) return { id = id, img = img, kind = "sticky", c = c, title = tx[1], sub = tx[2], ev = "move" } end
-  return { ln("move-flags", "flag-yellow", { 1, 0.757, 0.027 }), ln("move-alerts", "flag-blue", { 0.161, 0.475, 1 }), ln("move-info", "track-limits", { 0.361, 0.42, 0.753 }) }
+  local function ln(id, img, c, grp) return { id = id, img = img, kind = "sticky", c = c, title = tx[1], sub = tx[2], ev = "move", grp = grp } end
+  return { ln("move-flags", "flag-yellow", { 1, 0.757, 0.027 }, "flags"), ln("move-alerts", "flag-blue", { 0.161, 0.475, 1 }, "alerts"), ln("move-info", "track-limits", { 0.361, 0.42, 0.753 }, "info"),
+           ln("move-msgs", "penalty", { 0.741, 0.741, 0.741 }, "msgs") }
 end
 
 local function demoLines(t)
@@ -349,7 +353,7 @@ local function rebuildPreload()
   allGlyphs = {}
   preload.i, preload.ready, preload.mode = 0, 0, store.glyph
   if not FOLDER then return end
-  for _, n in ipairs(ICON_NAMES) do allGlyphs[#allGlyphs + 1] = FOLDER .. "/icons/ico-" .. n .. ".png" end
+  for _, n in ipairs(ICON_NAMES) do allGlyphs[#allGlyphs + 1] = FOLDER .. "/icons/ico-" .. n .. ".png"; allGlyphs[#allGlyphs + 1] = FOLDER .. "/icons/2x/ico-" .. n .. ".png" end
   if store.glyph == 2 then
     for _, set in ipairs({ "t2", "s2", "t4", "s4" }) do allGlyphs[#allGlyphs + 1] = atlasPath(set) end
   elseif store.glyph == 1 then
@@ -426,9 +430,9 @@ function script.update(dt)
     elseif c.fanfare then calls.nextAt = clock + 2.9; playFanfare()
     else calls.nextAt = clock + 0.4; playRadio() end
   end
-  local per = { flags = {}, alerts = {}, info = {} }
+  local per = { flags = {}, alerts = {}, info = {}, msgs = {} }
   for _, l in ipairs(lines) do
-    local g = l.grp or groupOf(l.img)
+    local g = MSG_IMG[l.img] and "msgs" or l.grp or groupOf(l.img)
     if clock - groups[g].drawnAt >= 0.5 then g = "flags" end   -- (its window is not open: the main one shows it)
     per[g][#per[g] + 1] = l
   end
@@ -441,7 +445,7 @@ function script.update(dt)
     aliveAt = clock
     if clock - groups.flags.drawnAt < 0.5 then   -- the payload says which windows are open (the script draws itself the banners of a group that is not, when the main one is not either)
       local open = {}
-      for _, name in ipairs({ "flags", "alerts", "info" }) do if clock - groups[name].drawnAt < 0.5 then open[#open + 1] = name end end
+      for _, name in ipairs({ "flags", "alerts", "info", "msgs" }) do if clock - groups[name].drawnAt < 0.5 then open[#open + 1] = name end end
       if (clock - deltaDrawnAt < 0.5) or (delta and clock - deltaAt < 1.0) then open[#open + 1] = "delta" end
       broadcast(KEY_ALIVE, table.concat(open, ","))
     end
@@ -458,13 +462,30 @@ local function textWidth(text, size)
   local w = safe(function() return ui.measureDWriteText(text, size).x end)   -- (a text with a character that has no picture: DirectWrite, measured)
   return w or (#text * size * 0.62)
 end
-local function iconPath(img) return FOLDER and (FOLDER .. "/icons/ico-" .. img .. ".png") or nil end
+-- 1.7: icons at 64 px (icons/) and 128 px (icons/2x/): the picture closest above the size it is drawn at, so it is never enlarged (blurry) nor shrunk too much (jagged)
+local function iconPath(img, px) return FOLDER and (FOLDER .. (px > 64 and "/icons/2x/ico-" or "/icons/ico-") .. img .. ".png") or nil end
 
-local function fullWidth(l, k) return (PAD * 2 + BADGE + GAP) * k + math.max(textWidth(l.title, TITLE * k), textWidth(l.sub, SUB * k)) + 10 * k + 4 end
+-- 1.7: a long sub line (the reason of a penalty) wraps at SUB_CHARS letters, up to SUB_MAX lines, instead of one giant capsule; each extra line makes the capsule SUB_LH taller
+local SUB_CHARS, SUB_MAX, SUB_LH = 30, 4, 13
+local function ulen(t) return #(t:gsub("[\128-\191]", "")) end
+local function wrapSub(text)
+  local out, cur = {}, ""
+  for word in text:gmatch("%S+") do
+    if cur ~= "" and ulen(cur) + 1 + ulen(word) > SUB_CHARS and #out < SUB_MAX - 1 then out[#out + 1] = cur; cur = word
+    else cur = cur == "" and word or (cur .. " " .. word) end
+  end
+  out[#out + 1] = cur
+  return out
+end
+local function subLines(l) if not l.subs then l.subs = wrapSub(l.sub or "") end return l.subs end
+local function capH(l) return CAPH + (#subLines(l) - 1) * SUB_LH end
+
+local function subWidth(l, k) local w = 0; for _, t in ipairs(subLines(l)) do w = math.max(w, textWidth(t, SUB * k)) end return w end
+local function fullWidth(l, k) return (PAD * 2 + BADGE + GAP) * k + math.max(textWidth(l.title, TITLE * k), subWidth(l, k)) + 10 * k + 4 end
 
 local function capWidth(e, k)   -- the width of a capsule as it is drawn right now (an icon alone is narrow, one with its text out is wide)
   local c, l = e.cap, e.line
-  local tw = (math.max(textWidth(l.title, TITLE * k), textWidth(l.sub, SUB * k)) + 10 * k) * c.w
+  local tw = (math.max(textWidth(l.title, TITLE * k), subWidth(l, k)) + 10 * k) * c.w
   return ((PAD * 2 + BADGE) * k + (tw > 1 and (GAP * k + tw) or 0)) * c.scale + 4
 end
 
@@ -487,12 +508,13 @@ local function drawCapsule(e, k, x0)   -- at x0, the top-left of its place in th
   if not e.firstDraw then e.firstDraw = clock; stat.delay = e.firstDraw - (e.born or clock); stat.delayMax = math.max(stat.delayMax, stat.delay) end   -- (how long a banner waited from its creation to its first drawing)
   local c, l = e.cap, e.line
   local col = l.c
-  local textW = math.max(textWidth(l.title, TITLE * k), textWidth(l.sub, SUB * k)) + 10 * k
+  local textW = math.max(textWidth(l.title, TITLE * k), subWidth(l, k)) + 10 * k
   local tw = textW * c.w
   local sc, fade = c.scale, c.fade
   local W = (PAD * 2 + BADGE) * k + (tw > 1 and (GAP * k + tw) or 0)
-  local w, h = W * sc, CAPH * k * sc
-  local p1 = x0 + vec2(2, 2 + (CAPH * k - h) / 2)
+  local H0 = capH(l) * k
+  local w, h = W * sc, H0 * sc
+  local p1 = x0 + vec2(2, 2 + (H0 - h) / 2)
   local p2 = p1 + vec2(w, h)
   ui.drawRectFilled(p1, p2, rgbm(0.047, 0.047, 0.055, 0.94 * fade), RAD * k * sc)
   safe(ui.drawRect, p1, p2, rgbm(col[1], col[2], col[3], fade), RAD * k * sc, nil, 2)
@@ -500,8 +522,12 @@ local function drawCapsule(e, k, x0)   -- at x0, the top-left of its place in th
   local bc = p1 + vec2(PAD * k * sc + BADGE * k * sc / 2, h / 2)
   local b1, b2 = bc - vec2(bs / 2, bs / 2), bc + vec2(bs / 2, bs / 2)
   ui.drawRectFilled(b1, b2, rgbm(col[1], col[2], col[3], fade), 11 * k * sc)
-  local ip = iconPath(l.img)
-  if ip and safe(ui.isImageReady, ip) then safe(ui.drawImage, ip, b1 + vec2(bs * 0.14, bs * 0.14), b2 - vec2(bs * 0.14, bs * 0.14), rgbm(1, 1, 1, fade)) end
+  local ip = iconPath(l.img, bs * 0.72)
+  if ip and safe(ui.isImageReady, ip) then
+    local i1, i2 = b1 + vec2(bs * 0.14, bs * 0.14), b2 - vec2(bs * 0.14, bs * 0.14)
+    if c.pop == 1 and sc == 1 then i1, i2 = vec2(math.floor(i1.x + 0.5), math.floor(i1.y + 0.5)), vec2(math.floor(i2.x + 0.5), math.floor(i2.y + 0.5)) end   -- (at rest on whole pixels: a picture between pixels is drawn soft)
+    safe(ui.drawImage, ip, i1, i2, rgbm(1, 1, 1, fade))
+  end
   if tw > 1 and sc == 1 then   -- the text, inside its own clip: nothing is ever drawn outside the panel (without a clip it is drawn only once the panel is fully open)
     local t1 = p1 + vec2((PAD + BADGE + GAP) * k, 0)
     local t2 = vec2(p2.x - 4, p2.y)
@@ -510,7 +536,10 @@ local function drawCapsule(e, k, x0)   -- at x0, the top-left of its place in th
     local clipped = haveClip() and (pcall(ui.pushClipRect, t1, t2, true))
     local whole = c.w >= 0.999
     drawLine(t1.x, p1.y + glyphY(10, TITLE) * k, p1.y + 5 * k, l.title, "t", TITLE * k, rgbm(1, 1, 1, fade), tw - 4 * k, clipped, whole)
-    drawLine(t1.x, p1.y + glyphY(33, SUB) * k, p1.y + 30 * k, l.sub, "s", SUB * k, rgbm(0.68, 0.71, 0.76, fade), tw - 4 * k, clipped, whole)
+    for i, t in ipairs(subLines(l)) do
+      local dy = (i - 1) * SUB_LH
+      drawLine(t1.x, p1.y + (glyphY(33, SUB) + dy) * k, p1.y + (30 + dy) * k, t, "s", SUB * k, rgbm(0.68, 0.71, 0.76, fade), tw - 4 * k, clipped, whole)
+    end
     if clipped then ui.popClipRect() end
   end
 end
@@ -522,32 +551,41 @@ local function drawGroup(name, dt)
   stat.winCalls = stat.winCalls + 1
   local k = store.scale
   local x0 = ui.getCursor()
-  local rows = math.max(1, store.rows or 5)
+  local rows = math.max(1, store.rows or 8)
   local slot = (CAPH + 8) * k
   -- A column is as wide as its widest capsule as drawn this frame; when all capsules fold to icons it occupies only an icon's width (~56-70 px)
-  -- and the next column glides smoothly to sit right beside it, leaving no awkward empty void.
-  local ci, acc = 0, 0
+  -- and the next column glides smoothly to sit right beside it, leaving no awkward empty void. A capsule with a wrapped reason is taller: the ones under it move down.
+  local ci, acc, colH = 0, 0, 0
   for first = 1, math.max(1, #entries), rows do
     ci = ci + 1
     local last = math.min(first + rows - 1, #entries)
     local colW = 0
     for i = first, last do colW = math.max(colW, capWidth(entries[i], k)) end
     local p = colPos[ci] or acc
-    p = p + (acc - p) * math.min(1, (dt or 0.016) * 12)
+    if acc > p then p = acc else p = p + (acc - p) * math.min(1, (dt or 0.016) * 12) end   -- (1.7: to the right at once, never over the one before as it opens; to the left it glides)
     colPos[ci] = p
-    for i = first, last do drawCapsule(entries[i], k, x0 + vec2(p, (i - first) * slot)) end
+    local y = 0
+    for i = first, last do drawCapsule(entries[i], k, x0 + vec2(p, y)); y = y + (capH(entries[i].line) + 8) * k end
+    colH = math.max(colH, y)
     acc = acc + colW + (colW > 0 and 10 * k or 0)
   end
   for j = ci + 1, #colPos do colPos[j] = nil end
-  local width = math.max(acc, 60 * k, 330 * k * (#entries == 0 and 1 or 0))
-  local needH = math.min(math.max(1, #entries), rows) * slot
+  local width = math.max(acc, 60 * k, 300 * k * (#entries == 0 and 1 or 0))
+  local needH = math.max(colH, slot)
   if store.reserve == 1 then
-    -- A banner drawn outside the window's rectangle is cut by the game until the window has grown, so a new banner could open (0.55 s) unseen and appear all at once: the window has the room of the
-    -- whole grid from the start (the rows of a column, and as many columns as the most banners a script may send need), and its size does not follow the unfolding text either.
-    local fullW = 400 * k
+    -- A banner drawn outside the window's rectangle is cut by the game until the window has grown, so a new banner could open (0.55 s) unseen and appear all at once: the window has the room of
+    -- what is on screen with its text out, plus one more banner (where the next one opens); its size does not follow the unfolding text. 1.7: no longer the room of the whole grid (8 banners in two
+    -- columns of 400 px: a giant square on the screen, said the drivers).
+    local fullW = 300 * k
     for _, e in ipairs(entries) do fullW = math.max(fullW, fullWidth(e.line, k)) end
-    local cols = math.max(1, math.ceil(MAX_LINES / rows))
-    width, needH = cols * fullW + (cols - 1) * 10 * k, rows * slot
+    if rows == 1 then   -- horizontal: every banner with its text out side by side, and one more to the right
+      width = fullW
+      for _, e in ipairs(entries) do width = width + fullWidth(e.line, k) + 10 * k end
+      needH = math.max(colH, slot)
+    else   -- vertical: the columns in use (one, almost always) as wide as the widest banner, and one more banner under them
+      local cols = math.ceil((#entries + 1) / rows)
+      width, needH = cols * fullW + (cols - 1) * 10 * k, colH + slot
+    end
   end
   ui.setCursor(x0 + vec2(0, needH))
   ui.dummy(vec2(width, 2))
@@ -633,6 +671,7 @@ function script.windowBanners(dt)
 end
 function script.windowAlerts(dt) drawGroup("alerts", dt) end
 function script.windowInfo(dt) drawGroup("info", dt) end
+function script.windowMessages(dt) drawGroup("msgs", dt) end
 
 function script.windowDelta(dt)
   deltaDrawnAt = clock
@@ -645,9 +684,9 @@ end
 -- ---- the settings window ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 1.6: the menu in the language chosen in it (Auto shows both, Spanish / English: the app does not know the driver's account language)
 local MENU = {
-  es = { move = "Mover ventanas", on = "on (arrastra y apaga)", size = "Tamaño", sound = "Sonido", siren = "Sirena de sanción", test = "Probar", lang = "Idioma",
+  es = { move = "Mover ventanas", on = "on (arrastra y apaga)", size = "Tamaño", orient = "Orientación", vert = "vertical", horiz = "horizontal", sound = "Sonido", siren = "Sirena de sanción", test = "Probar", lang = "Idioma",
          langs = { auto = "Automático", es = "Español", en = "English" } },
-  en = { move = "Move windows", on = "on (drag, then switch off)", size = "Size", sound = "Sound", siren = "Penalty siren", test = "Test", lang = "Language",
+  en = { move = "Move windows", on = "on (drag, then switch off)", size = "Size", orient = "Layout", vert = "vertical", horiz = "horizontal", sound = "Sound", siren = "Penalty siren", test = "Test", lang = "Language",
          langs = { auto = "Automatic", es = "Español", en = "English" } },
 }
 local function menu(key)
@@ -658,9 +697,10 @@ end
 local function pct(v) return v == 0 and "off" or (v .. "%") end
 
 function script.windowSettings(dt)
-  ui.text("HLH Banners 1.6")
+  ui.text("HLH Banners 1.7")
   if ui.button(menu("move") .. ": " .. (moving and menu("on") or "off")) then moving = not moving; demoT = 0 end
   if ui.button(menu("size") .. ": " .. math.floor(store.scale * 100 + 0.5) .. "%") then store.scale = cycle(SCALES, store.scale) end
+  if ui.button(menu("orient") .. ": " .. menu(store.rows == 1 and "horiz" or "vert")) then store.rows = store.rows == 1 and 8 or 1 end   -- (1.7: top to bottom, or one row left to right)
   if ui.button(menu("sound") .. ": " .. pct(store.sound)) then store.sound = cycle(VOLUMES, store.sound) end
   ui.sameLine()
   if ui.button(menu("test") .. "##radio") then playRadio() end
@@ -672,4 +712,4 @@ function script.windowSettings(dt)
 end
 
 if _G.__HLH_TEST then _G.__hlh = { parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio, isPenalty = isPenalty, menu = menu, playSiren = playSiren,
-                                    KEYS = { KEY_LINES, KEY_LANG, KEY_ALIVE }, cycle = cycle, fullWidth = fullWidth, capWidth = capWidth, demoLines = demoLines, HOLDS = HOLDS } end
+                                    KEYS = { KEY_LINES, KEY_LANG, KEY_ALIVE }, cycle = cycle, wrapSub = wrapSub, fullWidth = fullWidth, capWidth = capWidth, demoLines = demoLines, HOLDS = HOLDS } end
