@@ -23,6 +23,8 @@ id=flag;img=flag-yellow;kind=info;c=1,0.757,0.027;title=AMARILLA;sub=PRECAUCION 
 - `grp` (optional): the window the banner belongs to, `flags` (the track's flag, the winner: the main window), `alerts` (urgent and personal: blue flag, danger ahead, give the place back, penalties) or `info`
   (track limits, pit lane, restarts). Without it the app decides by the icon. Each group is a window of the app that the driver moves, scales and switches on by itself; a group whose window is not
   open shows its banners in the main one. Any other value refuses the payload.
+  1.7: `msgs` too, the messages window: a penalty or a drive-through (icons `penalty`, `drive-through-pass`, `drive-through-pits`) always goes there whatever `grp` says, its sub line wrapped in up to
+  four lines of 30 letters. An app before 1.7 refuses a payload with `grp=msgs` whole: a script should not send it.
 - An empty string = no banners. A payload with **one** bad line is refused whole and changes nothing on the screen. If no payload arrives for 1 s the app falls back to its demo or to nothing.
 - The lines are **personal**: the script sends only what applies to this driver. The app does not filter or identify anyone.
 
