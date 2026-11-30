@@ -143,7 +143,7 @@ local moving = false   -- "Mover ventanas": one test banner in each window so th
 -- The banners are split in groups, each one its own window the driver moves, scales and switches on or off by itself: `flags` (the flag of the track, the winner: the main window), `alerts` (what is meant for
 -- THIS driver and urgent: blue flag, danger ahead, give the place back, penalties) and `info` (track limits, pit lane, restarts). A group whose window is not open puts its banners in the main one.
 local ALERT_IMG = { ["penalty"] = true, ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true }
-local INFO_IMG = { ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true }
+local INFO_IMG = { ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true, ["rolling-start"] = true }
 local function groupOf(img) return ALERT_IMG[img] and "alerts" or INFO_IMG[img] and "info" or "flags" end
 local function newGroup() return { stack = newStack(), entries = {}, colPos = {}, drawnAt = -1e9 } end   -- entries: what is drawn this frame; colPos: where each column glides to
 local groups = { flags = newGroup(), alerts = newGroup(), info = newGroup() }
@@ -341,7 +341,7 @@ local function glyphY(capTop, size) return capTop - (ASC - CAP) * size end
 local allGlyphs = {}   -- the pictures the mode in use may draw (and the icons), asked for a few per frame so they are loaded before they are needed
 local ICON_NAMES = { "drive-through-pass", "drive-through-pits", "drs-off", "drs-on", "flag-black", "flag-blue", "flag-bw", "flag-checkered", "flag-fcy", "flag-green", "flag-meatball", "flag-red", "flag-vsc", "flag-white", "flag-yellow",
                      "flag-yellow2", "free-pass", "give-back", "one-to-go", "pace-car", "pits-closed", "pits-open", "restart-lap", "track-limits", "two-to-go", "wave-around", "winner",
-                     "danger-ahead", "neutral-grace", "frozen-order", "form-up", "penalty", "pit-limit", "lane-choice", "single-file" }
+                     "danger-ahead", "neutral-grace", "frozen-order", "form-up", "penalty", "pit-limit", "lane-choice", "single-file", "rolling-start" }
 local preload = { i = 0, ready = 0, mode = nil }
 local function rebuildPreload()
   allGlyphs = {}
