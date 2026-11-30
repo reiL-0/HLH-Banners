@@ -14,7 +14,9 @@ The data is a string: one banner per line, fields `key=value` separated by `;`:
 id=flag;img=flag-yellow;kind=info;c=1,0.757,0.027;title=AMARILLA;sub=PRECAUCION EN PISTA;ev=12
 ```
 - `id`: the place of the banner (`flag`, `owed`, `winner`...): one capsule per id; two lines with the same id = the newest wins.
-- `img`: an icon name, looked up in the app's own `icons/` folder (letters, digits, dashes; never a path or URL).
+- `img`: an icon name, looked up in the app's own `icons/` folder (letters, digits, dashes; never a path or URL). Since 1.6 also `lane-choice` and `single-file` (restart places). A line whose icon is
+  `penalty`, `drive-through-pass`, `drive-through-pits`, `flag-black`, `flag-bw`, or `track-limits` whose text does not say it is under review (`REVISI` / `REVIEW`), plays the app's penalty siren
+  (its own volume) instead of the radio call; with the siren set to 0 it gets the radio call like any other banner. A text that says it is under review (`REVISI` / `REVIEW`) never sounds it.
 - `kind`: `info` (the text folds to the icon after 5 s), `action` (the text stays while it applies), `sticky` (stays until the script stops sending it, i.e. until the session restarts).
 - `c`: the badge/border colour, three numbers 0..1. `title`, `sub`: the text, **already in the driver's language** (at most 80 characters, no `;` and no control characters). `ev`: changes when the same banner happens
   again (a new cut): the capsule opens again.
