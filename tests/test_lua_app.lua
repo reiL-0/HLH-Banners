@@ -11,7 +11,8 @@ rgbm = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
 
 local H   -- (the app's exports, filled in once it is loaded; the stand-ins below use it)
 local rec, handlers, bcast, cur, depth, plays, dummies, fontDepth = {}, {}, {}, V(0, 0), 0, 0, {}, 0
-ac = { storage = function(t) return t end, FolderID = { ScriptOrigin = 1 }, getFolder = function() return "/app" end,
+ac = { storage = function(t) local s = {}; for k, v in pairs(t) do s[k] = v end; s.demo = 2; return s end,   -- (an install from an early version that left the demo on)
+       FolderID = { ScriptOrigin = 1 }, getFolder = function() return "/app" end,
        onSharedEvent = function(k, cb) handlers[k] = cb end, broadcastSharedEvent = function(k, d) bcast[#bcast + 1] = { k, d } end }
 local function reset() rec = { rects = {}, texts = {}, images = {}, unclipped = 0, glyphs = {}, unclippedGlyph = 0, sources = {}, nsources = 0 }; dummies = {} end
 reset()
@@ -35,7 +36,7 @@ ui = {
     if code then rec.glyphs[#rec.glyphs + 1] = code; if depth == 0 then rec.unclippedGlyph = rec.unclippedGlyph + 1 end end
   end,
   dummy = function(p) dummies[#dummies + 1] = p end,
-  MediaPlayer = function(file) return { setVolume = function() end, setCurrentTime = function() end, play = function() plays = plays + 1; if tostring(file):find("penalty.wav", 1, true) then sirens = (sirens or 0) + 1 end end } end,
+  MediaPlayer = function(file) return { setVolume = function() end, setCurrentTime = function() end, play = function() plays = plays + 1; if tostring(file):find("penalty.wav", 1, true) then sirens = (sirens or 0) + 1 end; if tostring(file):find("winner.wav", 1, true) then fanfares = (fanfares or 0) + 1 end end } end,
   button = function() return false end, text = function() end, sameLine = function() end, separator = function() end,
 }
 assert(loadfile(path))()
@@ -111,7 +112,7 @@ local function frame(dt)
   reset(); cur = V(0, 0); depth = 0
   script.windowBanners(dt)
 end
-assert(H.store.demo == 0 and H.store.dev == 0, "a fresh install shows no demo and no developer options")
+assert(H.store.demo == 0 and H.store.dev == 0, "a fresh install, and one that left the demo on in an early version, shows no demo and no developer options")
 H.store.demo = 1
 local seen, phases, allText = {}, {}, ""
 local worstX, worstY = 0, 0
@@ -250,6 +251,7 @@ local n0 = plays
 allText = ""
 for _ = 1, 600 do frame(0.05); allText = allText .. "|" .. frameText() end
 assert(allText:find("YELLOW", 1, true) and allText:find("BLUEFLAG", 1, true) and allText:find("WINNER", 1, true), "the demo follows the language")
+assert((fanfares or 0) >= 1, "1.6.1: the winner banner plays the fanfare (winner.wav)")
 H.store.sound, H.store.siren = 0, 0
 local n1 = plays
 for _ = 1, 600 do frame(0.05) end
@@ -278,10 +280,17 @@ assert(frames(10, LIVE), "and a good one after a bad one works")
 do
   local A = "id=dup;img=track-limits;kind=info;c=0.67,0.28,0.74;title=LIMITES;sub=0/3;ev=1"
   local B = "id=dup;img=track-limits;kind=info;c=0.9,0.22,0.2;title=LIMITES;sub=1/3;ev=2"
-  frames(20, LIVE)
+  frames(80, LIVE)   -- (long enough for the calls queued before to play: the winner fanfare holds the queue 2.9 s)
   local before = plays
   frames(60, A .. "\n" .. B)
   assert(plays - before <= 1, "the same id twice in a payload plays at most once, not a loop: " .. (plays - before))
+end
+-- a penalty and the winner in the same payload (the last lap's cut and the flag): the siren once and the fanfare once, one after the other
+do
+  frames(80, LIVE)
+  local s0, f0 = sirens or 0, fanfares or 0
+  frames(120, "id=pen;img=penalty;kind=action;c=0.74,0.74,0.74;title=PENALIZACION;sub=+5 s;ev=1\nid=win;img=winner;kind=sticky;c=1,0.84,0.31;title=GANADOR;sub=SOFIA;ev=1")
+  assert((sirens or 0) - s0 == 1 and (fanfares or 0) - f0 == 1, "a penalty and the winner together: one siren and one fanfare: " .. ((sirens or 0) - s0) .. ", " .. ((fanfares or 0) - f0))
 end
 local before = #H.stackUpdate(H.newStack(), {}, 0)
 handlers["HLH.Banners.lines"]("id=../evil;img=x;kind=info;c=1,1,1")

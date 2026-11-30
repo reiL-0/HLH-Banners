@@ -1,6 +1,6 @@
 -- HLH Banners: a Custom Shaders Patch Lua app. Draws the race-control banners as capsules (an icon badge + a text panel) in a window the driver moves. Its window has none of the game's frame (the
 -- manifest uses the official NO_BACKGROUND / NO_TITLE_BAR / AUTO_RESIZE flags). The app knows no server: it draws the lines a game script sends it (HLH.Banners.lines, see CONTRACT.md) and answers with its
--- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.6.
+-- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.6.1.
 --   banner kinds: "info" folds its text to the icon after 5 s, "action" keeps it while it applies, "sticky" stays until the script stops sending it.
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
@@ -132,6 +132,7 @@ local DEFAULTS = { lang = "auto", scale = 1.25, sound = 100, siren = 80, demo = 
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts; reserve: 1 = the window always has the room of the whole grid (it never has to grow), 0 = it fits what is on screen; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
+store.demo = 0   -- (no button turns it on any more: an install that left it on in an early version looped banners, blue flag included, on every server)
 local function cycle(list, cur) for i, v in ipairs(list) do if v == cur then return list[i % #list + 1] end end return list[1] end
 
 local FOLDER = safe(function() return ac.getFolder(ac.FolderID.ScriptOrigin) end)   -- the app's own folder (icons, typeface, radio sound)
@@ -223,6 +224,7 @@ local function play(slot, file, volume)   -- one player per sound, made the firs
 end
 local function playRadio() play("player", "radio.wav", store.sound) end
 local function playSiren() play("siren", "penalty.wav", store.siren) end
+local function playFanfare() play("fanfare", "winner.wav", store.sound) end   -- (the winner banner: «classic fanfare lick» by fvcalderan, CC0; the radio volume)
 
 local function queueCalls(lines)
   local seen = calls.seen
@@ -238,7 +240,7 @@ local function queueCalls(lines)
     if seen[l.id] ~= key then
       seen[l.id] = key
       local siren = isPenalty(l) and store.siren > 0
-      if siren or store.sound > 0 then calls.pending[#calls.pending + 1] = { id = l.id, siren = siren } end
+      if siren or store.sound > 0 then calls.pending[#calls.pending + 1] = { id = l.id, siren = siren, fanfare = l.img == "winner" and not siren } end
     end
   end
   for id in pairs(seen) do if not ids[id] then seen[id] = nil end end
@@ -420,7 +422,9 @@ function script.update(dt)
   if moving then local all = {}; for _, l in ipairs(lines) do all[#all + 1] = l end; for _, l in ipairs(moveLines()) do all[#all + 1] = l end; lines = all end   -- (after queueCalls: no sound)
   if #calls.pending > 0 and clock >= calls.nextAt then
     local c = table.remove(calls.pending, 1)
-    if c.siren then calls.nextAt = clock + 1.5; playSiren() else calls.nextAt = clock + 0.4; playRadio() end   -- (the siren is longer: the next call waits for it; penalty.wav lasts 1.5 s)
+    if c.siren then calls.nextAt = clock + 1.5; playSiren()   -- (the siren and the fanfare are longer: the next call waits for them; penalty.wav lasts 1.5 s, winner.wav 2.9 s)
+    elseif c.fanfare then calls.nextAt = clock + 2.9; playFanfare()
+    else calls.nextAt = clock + 0.4; playRadio() end
   end
   local per = { flags = {}, alerts = {}, info = {} }
   for _, l in ipairs(lines) do

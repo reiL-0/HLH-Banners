@@ -13,6 +13,8 @@ Custom Shaders Patch (CSP) Lua app for Assetto Corsa that renders animated race-
 - **Restart banners (new in 1.6):** *Choose your lane* (your restart place, inside or outside) and *Single file* for NASCAR-style restarts.
 - **Formation lap icons (new in 1.6.1):** a *Rolling start* banner (the pace car leading the field) and redrawn *One to go* / *Two to go* (the flagman's lap board), *Restart* (green over the start line) and *Pass the pace car*.
 - **New penalty alarm (1.6.1):** a short, low alarm replaces the synthesised siren («short alarm» by yd, OpenGameArt, CC0).
+- **Winner fanfare (1.6.1):** the winner banner plays a short trumpet fanfare («classic fanfare lick» by fvcalderan, OpenGameArt, CC0) at the radio volume.
+- **Fix (1.6.1):** an install that left the old demo on (early versions had a button for it) no longer loops banners, the blue flag included, on servers that send nothing: the app shows banners only while a server sends them.
 - **Delta window:** F1-style VSC delta telemetry bar with sector strikes, timing delta, and live status hints.
 - **Multilingual:** Spanish and English. The banners follow your account's language; the *Language* button in the settings window forces one (Automatic / Español / English), and the settings window itself is shown in that language (both, on Automatic).
 - **Few settings:** size, sound, penalty siren, language and *Move windows*. Nothing else to configure.
