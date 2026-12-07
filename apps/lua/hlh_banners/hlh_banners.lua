@@ -1,6 +1,6 @@
 -- HLH Banners: a Custom Shaders Patch Lua app. Draws the race-control banners as capsules (an icon badge + a text panel) in a window the driver moves. Its window has none of the game's frame (the
 -- manifest uses the official NO_BACKGROUND / NO_TITLE_BAR / AUTO_RESIZE flags). The app knows no server: it draws the lines a game script sends it (HLH.Banners.lines, see CONTRACT.md) and answers with its
--- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.7.1.
+-- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.8.
 --   banner kinds: "info" folds its text to the icon after 5 s, "action" keeps it while it applies, "sticky" stays until the script stops sending it.
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
@@ -147,8 +147,8 @@ local clock, demoT = 0, 0
 local moving = false   -- "Mover ventanas": one test banner in each window so the driver can find and drag it (no radio call); never saved, so it cannot stay on by mistake
 -- The banners are split in groups, each one its own window the driver moves, scales and switches on or off by itself: `flags` (the flag of the track, the winner: the main window), `alerts` (what is meant for
 -- THIS driver and urgent: blue flag, danger ahead, give the place back, penalties) and `info` (track limits, pit lane, restarts). A group whose window is not open puts its banners in the main one.
-local ALERT_IMG = { ["penalty"] = true, ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true }
-local INFO_IMG = { ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true, ["rolling-start"] = true }
+local ALERT_IMG = { ["penalty"] = true, ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true, ["pit-soon"] = true, ["pit-now"] = true, ["swap-due"] = true }
+local INFO_IMG = { ["swap-count"] = true, ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true, ["rolling-start"] = true }
 -- 1.7: a fourth window, `msgs`, for the banners that carry a long reason (a penalty, a drive-through): their text wraps there instead of making one giant capsule. Chosen by the icon, whatever `grp`
 -- the script sent (the hub of 1.6 sends grp=flags for a penalty).
 local MSG_IMG = { ["penalty"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true }
@@ -351,7 +351,8 @@ local function glyphY(capTop, size) return capTop - (ASC - CAP) * size end
 local allGlyphs = {}   -- the pictures the mode in use may draw (and the icons), asked for a few per frame so they are loaded before they are needed
 local ICON_NAMES = { "drive-through-pass", "drive-through-pits", "drs-off", "drs-on", "flag-black", "flag-blue", "flag-bw", "flag-checkered", "flag-fcy", "flag-green", "flag-meatball", "flag-red", "flag-vsc", "flag-white", "flag-yellow",
                      "flag-yellow2", "free-pass", "give-back", "one-to-go", "pace-car", "pits-closed", "pits-open", "restart-lap", "track-limits", "two-to-go", "wave-around", "winner",
-                     "danger-ahead", "neutral-grace", "frozen-order", "form-up", "penalty", "pit-limit", "lane-choice", "single-file", "rolling-start" }
+                     "danger-ahead", "neutral-grace", "frozen-order", "form-up", "penalty", "pit-limit", "lane-choice", "single-file", "rolling-start",
+                     "pit-soon", "pit-now", "swap-count", "swap-due" }
 local preload = { i = 0, ready = 0, mode = nil }
 local function rebuildPreload()
   allGlyphs = {}
@@ -701,7 +702,7 @@ end
 local function pct(v) return v == 0 and "off" or (v .. "%") end
 
 function script.windowSettings(dt)
-  ui.text("HLH Banners 1.7")
+  ui.text("HLH Banners 1.8")
   if ui.button(menu("move") .. ": " .. (moving and menu("on") or "off")) then moving = not moving; demoT = 0 end
   if ui.button(menu("size") .. ": " .. math.floor(store.scale * 100 + 0.5) .. "%") then store.scale = cycle(SCALES, store.scale) end
   if ui.button(menu("orient") .. ": " .. menu(store.rows == 1 and "horiz" or "vert")) then store.rows = store.rows == 1 and 8 or 1 end   -- (1.7: top to bottom, or one row left to right)
