@@ -31,3 +31,8 @@ def test_guard():
 if __name__ == "__main__":
     test_guard()
     print("ok")
+
+# 1.9: the version the app says is the manifest's (the server compares it with the latest release: a stale one would be told to update for ever)
+import pathlib as _p, re as _re
+_app = _p.Path(__file__).resolve().parents[1] / "apps/lua/hlh_banners"
+assert _re.search(r'"HLH\.Banners\.version", "([\d.]+)"', (_app / "hlh_banners.lua").read_text())[1] == _re.search(r"^VERSION = (.+)$", (_app / "manifest.ini").read_text(), _re.M)[1].strip()
