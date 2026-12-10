@@ -1,6 +1,6 @@
 -- HLH Banners: a Custom Shaders Patch Lua app. Draws the race-control banners as capsules (an icon badge + a text panel) in a window the driver moves. Its window has none of the game's frame (the
 -- manifest uses the official NO_BACKGROUND / NO_TITLE_BAR / AUTO_RESIZE flags). The app knows no server: it draws the lines a game script sends it (HLH.Banners.lines, see CONTRACT.md) and answers with its
--- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.9.
+-- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.9.1.
 --   banner kinds: "info" folds its text to the icon after 5 s, "action" keeps it while it applies, "sticky" stays until the script stops sending it.
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
@@ -127,9 +127,10 @@ local function parseDelta(payload)
 end
 
 -- ---- settings (kept by the game between sessions) ----------------------------------------------------------------------------------------------------------------------------------------
+local OPACITIES = { 40, 50, 60, 70, 80, 90, 100 }   -- 1.9.1: how opaque the banners are (percent): a driver who wants to see the track through them
 local SCALES, VOLUMES, LANGS, ROWS, HOLDS = { 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0 }, { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 }, { "auto", "es", "en" }, { 3, 4, 5, 6, 8, 12 }, { 3, 5, 8, 10 }
 local UNITS = { "kmh", "mph" }   -- 1.6.1: the speeds of the banners (the script converts its texts; the delta window, its limit)
-local DEFAULTS = { lang = "auto", units = "kmh", scale = 1.0, sound = 100, siren = 80, demo = 0, dev = 0, glyph = 2, rows = 8, reserve = 1, info = 0, hold = 5 }
+local DEFAULTS = { lang = "auto", units = "kmh", scale = 1.0, sound = 100, siren = 80, demo = 0, dev = 0, glyph = 2, rows = 8, reserve = 1, info = 0, hold = 5, opacity = 100 }
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts (1.7: 8 = vertical, one column top to bottom; 1 = horizontal, one row left to right: the «Orientación» button); reserve: 1 = the window has the room of what is on screen with its text out and one more banner (1.7; before, the whole grid), 0 = it fits what is drawn; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
@@ -455,7 +456,7 @@ function script.update(dt)
       broadcast(KEY_ALIVE, table.concat(open, ","))
     end
   end
-  if store.lang ~= lastLang or store.units ~= lastUnits or clock - langAt >= 2 then langAt, lastLang, lastUnits = clock, store.lang, store.units; broadcast(KEY_LANG, store.lang); broadcast(KEY_UNITS, store.units == "mph" and "mph" or "kmh"); broadcast("HLH.Banners.version", "1.9") end   -- (the hub tells the server, which says when there is a newer release: keep it equal to the manifest)
+  if store.lang ~= lastLang or store.units ~= lastUnits or clock - langAt >= 2 then langAt, lastLang, lastUnits = clock, store.lang, store.units; broadcast(KEY_LANG, store.lang); broadcast(KEY_UNITS, store.units == "mph" and "mph" or "kmh"); broadcast("HLH.Banners.version", "1.9.1") end   -- (the hub tells the server, which says when there is a newer release: keep it equal to the manifest)
 end
 
 -- ---- drawing: ImGui through CSP's ui.*, inside the window's own area -----------------------------------------------------------------------------------------------------------------------------
@@ -509,13 +510,14 @@ local function drawLine(x, yGlyph, yDw, text, kind, size, rgba, reveal, clipped,
   end
 end
 
+local function rgbmO(r, g, b, a) return rgbm(r, g, b, a * math.max(40, math.min(100, store.opacity or 100)) / 100) end   -- (the delta window's colours, at the driver's opacity)
 local function drawCapsule(e, k, x0)   -- at x0, the top-left of its place in the window (its column and row)
   if not e.firstDraw then e.firstDraw = clock; stat.delay = e.firstDraw - (e.born or clock); stat.delayMax = math.max(stat.delayMax, stat.delay) end   -- (how long a banner waited from its creation to its first drawing)
   local c, l = e.cap, e.line
   local col = l.c
   local textW = math.max(textWidth(l.title, TITLE * k), subWidth(l, k)) + 10 * k
   local tw = textW * c.w
-  local sc, fade = c.scale, c.fade
+  local sc, fade = c.scale, c.fade * math.max(40, math.min(100, store.opacity or 100)) / 100
   local W = (PAD * 2 + BADGE) * k + (tw > 1 and (GAP * k + tw) or 0)
   local H0 = capH(l) * k
   local w, h = W * sc, H0 * sc
@@ -632,30 +634,30 @@ local function renderDelta(x0, allowDemo)
     if clip then ui.pushClipRect(x0, x0 + vec2(W, Hh)) end
     local en = store.lang == "en"
     local col = data.j > 0.15 and { 0.263, 0.627, 0.278 } or data.j >= -data.tol and { 1, 0.757, 0.027 } or { 0.898, 0.224, 0.208 }   -- (the colour and the hint follow what the judge counts; the number is the real delta)
-    ui.drawRectFilled(x0, x0 + vec2(W, Hh), rgbm(0.047, 0.047, 0.055, 0.94), 12 * k)
-    pcall(ui.drawRect, x0, x0 + vec2(W, Hh), rgbm(0.165, 0.173, 0.192, 1), 12 * k, nil, 1)
-    drawGlyphText(x0.x + 12 * k, x0.y + 9 * k, string.format("DELTA %d/20", data.sec), "s", 11 * k, rgbm(0.68, 0.71, 0.76, 1), 1e9, false)
+    ui.drawRectFilled(x0, x0 + vec2(W, Hh), rgbmO(0.047, 0.047, 0.055, 0.94), 12 * k)
+    pcall(ui.drawRect, x0, x0 + vec2(W, Hh), rgbmO(0.165, 0.173, 0.192, 1), 12 * k, nil, 1)
+    drawGlyphText(x0.x + 12 * k, x0.y + 9 * k, string.format("DELTA %d/20", data.sec), "s", 11 * k, rgbmO(0.68, 0.71, 0.76, 1), 1e9, false)
     local num = string.format("%s%.2f", data.d >= 0 and "+" or "-", math.abs(data.d))
     local size = 36 * k
-    drawGlyphText(x0.x + W - 12 * k - #num * ADV * size, x0.y + 4 * k, num, "t", size, rgbm(col[1], col[2], col[3], 1), 1e9, false)
+    drawGlyphText(x0.x + W - 12 * k - #num * ADV * size, x0.y + 4 * k, num, "t", size, rgbmO(col[1], col[2], col[3], 1), 1e9, false)
     local by = x0.y + 50 * k   -- the bar: zero in the middle, the delta fills one way
-    ui.drawRectFilled(vec2(x0.x + 12 * k, by), vec2(x0.x + W - 12 * k, by + 8 * k), rgbm(0.106, 0.114, 0.133, 1), 4 * k)
+    ui.drawRectFilled(vec2(x0.x + 12 * k, by), vec2(x0.x + W - 12 * k, by + 8 * k), rgbmO(0.106, 0.114, 0.133, 1), 4 * k)
     local mid, half = x0.x + W / 2, (W - 24 * k) / 2
     local len = clamp(math.abs(data.d) / math.max(data.cap, 1.2), 0, 1) * half
-    ui.drawRectFilled(vec2(data.d >= 0 and mid or mid - len, by), vec2(data.d >= 0 and mid + len or mid, by + 8 * k), rgbm(col[1], col[2], col[3], 1), 4 * k)
-    ui.drawRectFilled(vec2(mid - 1, by - 2 * k), vec2(mid + 1, by + 10 * k), rgbm(1, 1, 1, 0.6), 0)
+    ui.drawRectFilled(vec2(data.d >= 0 and mid or mid - len, by), vec2(data.d >= 0 and mid + len or mid, by + 8 * k), rgbmO(col[1], col[2], col[3], 1), 4 * k)
+    ui.drawRectFilled(vec2(mid - 1, by - 2 * k), vec2(mid + 1, by + 10 * k), rgbmO(1, 1, 1, 0.6), 0)
     local cw = (W - 24 * k - 19 * 2 * k) / 20   -- the 20 sectors
     for i = 1, 20 do
       local r = data.res:sub(i, i)
       local c = r == "1" and { 0.263, 0.627, 0.278 } or r == "0" and { 0.898, 0.224, 0.208 } or { 0.165, 0.173, 0.2 }
       local cx = x0.x + 12 * k + (i - 1) * (cw + 2 * k)
-      ui.drawRectFilled(vec2(cx, by + 17 * k), vec2(cx + cw, by + 25 * k), rgbm(c[1], c[2], c[3], 1), 2 * k)
-      if i == data.sec then pcall(ui.drawRect, vec2(cx - 1, by + 16 * k), vec2(cx + cw + 1, by + 26 * k), rgbm(1, 1, 1, 1), 2 * k, nil, 1) end
+      ui.drawRectFilled(vec2(cx, by + 17 * k), vec2(cx + cw, by + 25 * k), rgbmO(c[1], c[2], c[3], 1), 2 * k)
+      if i == data.sec then pcall(ui.drawRect, vec2(cx - 1, by + 16 * k), vec2(cx + cw + 1, by + 26 * k), rgbmO(1, 1, 1, 1), 2 * k, nil, 1) end
     end
     local hint = data.j < -data.tol and (en and "SLOW DOWN" or "REDUCE") or data.j < 0.15 and (en and "AT THE LIMIT" or "AL LIMITE") or ""
-    drawGlyphText(x0.x + 12 * k, x0.y + 82 * k, hint, "s", 11 * k, rgbm(col[1], col[2], col[3], 1), 1e9, false)
+    drawGlyphText(x0.x + 12 * k, x0.y + 82 * k, hint, "s", 11 * k, rgbmO(col[1], col[2], col[3], 1), 1e9, false)
     local st = data.lim > 0 and limText(data.lim, en) or ((en and "STRIKES " or "AVISOS ") .. data.n .. "/" .. data.need)   -- (a delta by speed shows the limit; one by sectors, its strikes)
-    drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, data.lim > 0 and rgbm(1, 1, 1, 1) or rgbm(0.68, 0.71, 0.76, 1), 1e9, false)
+    drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, data.lim > 0 and rgbmO(1, 1, 1, 1) or rgbmO(0.68, 0.71, 0.76, 1), 1e9, false)
     if clip then ui.popClipRect() end
     return W, Hh
   end
@@ -689,9 +691,9 @@ end
 -- ---- the settings window ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 1.6: the menu in the language chosen in it (Auto shows both, Spanish / English: the app does not know the driver's account language)
 local MENU = {
-  es = { move = "Mover ventanas", on = "on (arrastra y apaga)", size = "Tamaño", orient = "Orientación", vert = "vertical", horiz = "horizontal", sound = "Sonido", siren = "Sirena de sanción", test = "Probar", lang = "Idioma", units = "Velocidad",
+  es = { move = "Mover ventanas", on = "on (arrastra y apaga)", size = "Tamaño", opacity = "Opacidad", orient = "Orientación", vert = "vertical", horiz = "horizontal", sound = "Sonido", siren = "Sirena de sanción", test = "Probar", lang = "Idioma", units = "Velocidad",
          langs = { auto = "Automático", es = "Español", en = "English" } },
-  en = { move = "Move windows", on = "on (drag, then switch off)", size = "Size", orient = "Layout", vert = "vertical", horiz = "horizontal", sound = "Sound", siren = "Penalty siren", test = "Test", lang = "Language", units = "Speed",
+  en = { move = "Move windows", on = "on (drag, then switch off)", size = "Size", opacity = "Opacity", orient = "Layout", vert = "vertical", horiz = "horizontal", sound = "Sound", siren = "Penalty siren", test = "Test", lang = "Language", units = "Speed",
          langs = { auto = "Automatic", es = "Español", en = "English" } },
 }
 local function menu(key)
@@ -702,9 +704,10 @@ end
 local function pct(v) return v == 0 and "off" or (v .. "%") end
 
 function script.windowSettings(dt)
-  ui.text("HLH Banners 1.8")
+  ui.text("HLH Banners 1.9.1")
   if ui.button(menu("move") .. ": " .. (moving and menu("on") or "off")) then moving = not moving; demoT = 0 end
   if ui.button(menu("size") .. ": " .. math.floor(store.scale * 100 + 0.5) .. "%") then store.scale = cycle(SCALES, store.scale) end
+  if ui.button(menu("opacity") .. ": " .. (store.opacity or 100) .. "%") then store.opacity = cycle(OPACITIES, store.opacity or 100) end
   if ui.button(menu("orient") .. ": " .. menu(store.rows == 1 and "horiz" or "vert")) then store.rows = store.rows == 1 and 8 or 1 end   -- (1.7: top to bottom, or one row left to right)
   if ui.button(menu("sound") .. ": " .. pct(store.sound)) then store.sound = cycle(VOLUMES, store.sound) end
   ui.sameLine()

@@ -411,7 +411,7 @@ script.windowSettings(0.05)
 local blob = table.concat(labels, "\n")
 assert(blob:find("Mover ventanas", 1, true) and blob:find("Tamaño", 1, true) and blob:find("Sonido", 1, true) and blob:find("Sirena de sanción", 1, true) and blob:find("Probar", 1, true) and blob:find("Idioma: Español", 1, true), "the settings, in Spanish: " .. blob)
 assert(not blob:find("Demo", 1, true) and not blob:find("Diagnostico", 1, true) and not blob:find("Size", 1, true), "no demo, no diagnostics, no English: " .. blob)
-assert(#labels == 10 and blob:find("Velocidad: km/h", 1, true), "title + nine buttons (1.6.1: the speed unit; 1.7: the layout) and nothing else: " .. #labels)
+assert(#labels == 11 and blob:find("Velocidad: km/h", 1, true) and blob:find("Opacidad: 100%", 1, true), "title + ten buttons (1.6.1: the speed unit; 1.7: the layout; 1.9.1: the opacity) and nothing else: " .. #labels)
 assert(blob:find("Orientación: vertical", 1, true), "1.7: the layout button, vertical by default: " .. blob)
 labels = {}; H.store.lang = "en"; script.windowSettings(0.05); blob = table.concat(labels, "\n")
 assert(blob:find("Move windows", 1, true) and blob:find("Size", 1, true) and blob:find("Penalty siren", 1, true) and blob:find("Language: English", 1, true) and not blob:find("Sonido", 1, true), "the settings, in English: " .. blob)
@@ -432,7 +432,7 @@ assert((sirens or 0) == sv + 1, "the siren's test button plays the siren")
 -- what sounds the siren: a counted cut, a penalty, a drive-through, the black flags; a cut under review and the rest do not
 assert(H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "2/3" }) and not H.isPenalty({ img = "track-limits", title = "LÍMITES DE PISTA", sub = "EN REVISIÓN · 1/3" }) and not H.isPenalty({ img = "track-limits", title = "TRACK LIMITS", sub = "UNDER REVIEW" }), "only a counted cut")
 local lw = H.store.lang; H.store.lang = "xx"; labels = {}; script.windowSettings(0.05); H.store.lang = lw
-assert(#labels == 10, "an unknown language in an old storage file still draws the menu (both languages)")
+assert(#labels == 11, "an unknown language in an old storage file still draws the menu (both languages)")
 H.store.units = "kmh"; pressed.Velocidad = true; script.windowSettings(0.05); assert(H.store.units == "mph", "km/h -> mph"); script.windowSettings(0.05); assert(H.store.units == "kmh", "mph -> km/h"); pressed.Velocidad = nil
 H.store.units = "mph"; assert(H.limText(80, false) == "LIMITE 50 MPH" and H.limText(60, true) == "LIMIT 37 MPH", "the delta's limit in whole mph: " .. H.limText(80, false))
 H.store.units = "kmh"; assert(H.limText(80, false) == "LIMITE 80 KM/H", "and in km/h as the script sent it")
@@ -562,3 +562,11 @@ local ks = {} for k in pairs(pb) do ks[#ks + 1] = k end table.sort(ks)
 assert(pb["flags,delta"] or pb["flags,alerts,info,delta"], "alive includes delta when windowDelta is drawn: " .. table.concat(ks, " | "))
 
 print("lua app ok")
+-- 1.9.1: the opacity (40..100 %) cycles from the settings window and a banner is drawn at it (the border is the badge colour at the capsule's fade x the opacity)
+do
+  H.store.lang = "es"; H.store.opacity = 100; pressed.Opacidad = true; script.windowSettings(0.05); pressed.Opacidad = nil
+  assert(H.store.opacity == 40, "100 wraps to 40 (the least a driver can ask: the banners must stay readable)")
+  pressed.Opacidad = true; script.windowSettings(0.05); pressed.Opacidad = nil
+  assert(H.store.opacity == 50, "then 50, 60 ... 100")
+  H.store.opacity = 100
+end
