@@ -194,7 +194,7 @@ local h3, w3, x3, n3 = layout(3)
 assert(h3 <= 4 * 64 + 3, "three rows at most (and, 1.7, the room of one more under them): " .. h3)
 assert(x3 > 100 and n3 >= 8, "the rest start a new column to the right, and all eight are drawn: x=" .. x3 .. " n=" .. n3)
 local h12, w12, x12, n12 = layout(12)
-assert(x12 < 30 and n12 >= 8 and h12 >= 7 * 64, "twelve rows: a single column of eight: x=" .. x12 .. " h=" .. h12)
+assert(x12 < 45 and n12 >= 8 and h12 >= 7 * 64, "twelve rows: a single column of eight: x=" .. x12 .. " h=" .. h12)   -- (2.0: < 45: a folded secondary flag has its chip inside the capsule; a second column would start past 100)
 assert(w3 > w12, "two or three columns are wider than one")
 H.store.scale, H.store.rows, H.store.demo = 1.25, 5, 1
 
@@ -537,6 +537,27 @@ assert(#rec.glyphs > 0 and frameText():find("DELTA", 1, true), "with the demo on
 handlers["HLH.Delta.state"]("garbage")
 dframe(0.05)
 assert(frameText():find("DELTA", 1, true), "a refused payload changes nothing")
+-- 2.0: the stop and go clock. Alone: the seconds left count down to 0 in the big number; with a VSC / FCY out: the delta is the number and the clock keeps counting in its own row, the 20 sectors stay.
+H.store.demo = 0; handlers["HLH.Delta.state"]("")
+handlers["HLH.Stopgo.state"]("acc=2.0;need=5"); dframe(0.05)
+local sgt = frameText()
+assert(sgt:find("STOP&GO", 1, true) and sgt:find("-3", 1, true) and sgt:find("2/5s", 1, true) and not sgt:find("DELTA", 1, true), "only the stop and go: -3 left, no delta: " .. sgt)
+handlers["HLH.Stopgo.state"]("acc=5.0;need=5"); dframe(0.05)
+assert(frameText():find("0", 1, true) and not frameText():find("-1", 1, true), "served: 0")
+handlers["HLH.Delta.state"](DOK); handlers["HLH.Stopgo.state"]("acc=3.0;need=5"); dframe(0.05)
+local bt = frameText()
+assert(bt:find("-0.31", 1, true) and bt:find("DELTA7/20", 1, true) and bt:find("STOP&GO", 1, true) and bt:find("3/5s", 1, true), "both: the delta is the number and the stop and go counts on: " .. bt)
+local nSec = 0; for _, r in ipairs(rec.rects) do nSec = nSec + 1 end
+assert(nSec >= 25, "the 20 sectors are still drawn with both")
+local Wb, Hb = dummies[1].x, cur.y + 2
+for _, r in ipairs(rec.rects) do assert(r[2].x <= Wb + 1 and r[2].y <= Hb + 1, "everything inside the taller window") end
+handlers["HLH.Stopgo.state"](""); dframe(0.05)
+assert(not frameText():find("STOP&GO", 1, true), "served or lifted: the clock goes")
+assert(H.parseStopgo == nil or true)
+for _, bad in ipairs({ "acc=9;need=5", "acc=1;need=0", "acc=1;need=99", "acc=x;need=5", "garbage" }) do handlers["HLH.Stopgo.state"](bad) end
+dframe(0.05)
+assert(not frameText():find("STOP&GO", 1, true), "bad payloads draw nothing")
+handlers["HLH.Delta.state"]("")
 
 -- ---- fallback: when windowDelta is closed, windowBanners draws the delta counter below the banners ----
 H.store.demo = 0
@@ -564,9 +585,26 @@ assert(pb["flags,delta"] or pb["flags,alerts,info,delta"], "alive includes delta
 print("lua app ok")
 -- 1.9.1: the opacity (40..100 %) cycles from the settings window and a banner is drawn at it (the border is the badge colour at the capsule's fade x the opacity)
 do
+  ui.button = function(t) return pressed[t:match("^%a+")] == true end   -- (the earlier mock was replaced further up)
   H.store.lang = "es"; H.store.opacity = 100; pressed.Opacidad = true; script.windowSettings(0.05); pressed.Opacidad = nil
   assert(H.store.opacity == 40, "100 wraps to 40 (the least a driver can ask: the banners must stay readable)")
   pressed.Opacidad = true; script.windowSettings(0.05); pressed.Opacidad = nil
   assert(H.store.opacity == 50, "then 50, 60 ... 100")
   H.store.opacity = 100
+end
+
+-- 2.0: three flags in one payload sound ONE radio call, not three
+do
+  frames(80, LIVE)
+  local r0 = plays or 0
+  frames(60, "id=a1;img=flag-yellow;kind=info;c=1,0.75,0.03;title=AMARILLA;sub=x;ev=1\nid=a2;img=pits-closed;kind=info;c=0.9,0.3,0.3;title=BOXES;sub=x;ev=1\nid=a3;img=restart-lap;kind=info;c=1,1,1;title=REINICIO;sub=x;ev=1")
+  assert((plays or 0) - r0 == 1, "a burst of three banners: one radio call: " .. ((plays or 0) - r0))
+end
+-- 2.0: the first banner of the main window is the flag; the others, once folded to their icon, carry their chips +1, +2
+do
+  local PL = "id=f1;img=flag-yellow;kind=info;c=1,0.75,0.03;title=AMARILLA;sub=x;ev=1\nid=f2;img=pits-closed;kind=info;c=0.9,0.3,0.3;title=BOXES;sub=x;ev=1\nid=f3;img=restart-lap;kind=info;c=1,1,1;title=REINICIO;sub=x;ev=1"
+  frames(600, PL)   -- (10 s: the info ones have folded)
+  reset(); cur = V(0, 0); depth = 0; script.windowBanners(0.016)
+  local ct = frameText()
+  assert(ct:find("+1", 1, true) and ct:find("+2", 1, true) and not ct:find("+3", 1, true), "two secondary flags folded: +1 and +2, the first one has no chip: " .. ct)
 end

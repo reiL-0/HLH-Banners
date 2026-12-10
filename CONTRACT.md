@@ -34,6 +34,13 @@ id=flag;img=flag-yellow;kind=info;c=1,0.757,0.027;title=AMARILLA;sub=PRECAUCION 
   otherwise the script asks its server for that language.
 - `HLH.Banners.units` (1.6.1, sent with the language): `kmh` | `mph`, the driver's choice. The script writes the speeds of its texts in that unit, whole numbers (`53 mph`, never `52.82`), the ones its server sends too; an older script ignores it and stays in km/h. `HLH.Delta.state` stays in km/h: the app converts its `lim`.
 
+## script -> app: event `HLH.Stopgo.state` (2.0, about every 150 ms; `""` when none)
+The stop and go this car owes: `acc=2.0;need=5` (seconds stood still, of the seconds to stand; need 1..60, acc 0..need). The delta window draws it as a clock: alone, the big number counts down (-3 ... 0) with its bar filling;
+with a VSC / FCY out the delta is the number and the clock keeps counting in its own row under the 20 sectors. Anything that does not fit is refused. The banner `id=stopgo` (icon `penalty`) goes with it as before.
+
+2.0 also: banners that arrive in one payload sound once per kind (one siren, one fanfare, one radio call); in the main window the first banner is the flag and the next ones, once folded to their icon, carry a chip +1..+4;
+the settings window has an Opacity button (40..100 %); a new version clears from the game's storage what it does not know.
+
 ## What the script may NOT make the app do
 Open a file named by it, build a URL, run anything, write anything. The icon is chosen by name among the files the app ships.
 

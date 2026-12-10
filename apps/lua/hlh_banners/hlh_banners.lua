@@ -1,6 +1,6 @@
 -- HLH Banners: a Custom Shaders Patch Lua app. Draws the race-control banners as capsules (an icon badge + a text panel) in a window the driver moves. Its window has none of the game's frame (the
 -- manifest uses the official NO_BACKGROUND / NO_TITLE_BAR / AUTO_RESIZE flags). The app knows no server: it draws the lines a game script sends it (HLH.Banners.lines, see CONTRACT.md) and answers with its
--- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 1.9.1.
+-- language and a heartbeat. Without lines it can run a demo of every kind of banner. Version 2.0.
 --   banner kinds: "info" folds its text to the icon after 5 s, "action" keeps it while it applies, "sticky" stays until the script stops sending it.
 -- The text is drawn as pictures of letters (font/, a monospace face rendered by tools/make_glyphs.py), not with DirectWrite: the game builds a DirectWrite text the first time it sees it, which made
 -- the text arrive late and apart from the animation (measured in the game); a picture that is already loaded is drawn at once, and its width is exact, so the text unfolds with the panel.
@@ -134,6 +134,11 @@ local DEFAULTS = { lang = "auto", units = "kmh", scale = 1.0, sound = 100, siren
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts (1.7: 8 = vertical, one column top to bottom; 1 = horizontal, one row left to right: the «Orientación» button); reserve: 1 = the window has the room of what is on screen with its text out and one more banner (1.7; before, the whole grid), 0 = it fits what is drawn; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
+local VERSION = "2.0"
+if store.ver ~= VERSION then   -- 2.0: a new version leaves nothing of the old one behind: what an old version kept in the game's storage and this one does not know goes; the driver's choices stay
+  for key in pairs(store) do if DEFAULTS[key] == nil and key ~= "ver" then store[key] = nil end end
+  store.ver = VERSION
+end
 store.demo = 0   -- (no button turns it on any more: an install that left it on in an early version looped banners, blue flag included, on every server)
 local function limText(kmh, en)   -- the speed limit of a delta by speed (the contract sends km/h): in the driver's unit, a whole number
   return (en and "LIMIT " or "LIMITE ") .. (store.units == "mph" and (math.floor(kmh * 0.621371 + 0.5) .. " MPH") or (kmh .. " KM/H"))
@@ -238,6 +243,7 @@ local function playFanfare() play("fanfare", "winner.wav", store.sound) end   --
 local function queueCalls(lines)
   local seen = calls.seen
   local ids, last, order = {}, {}, {}
+  local fresh = {}
   for _, l in ipairs(lines) do   -- (two lines with the same id in one payload, like the stack: the newest wins; deciding on both made `seen` flip at every update and queued a radio call each time)
     if not last[l.id] then order[#order + 1] = l.id end
     last[l.id] = l
@@ -249,9 +255,18 @@ local function queueCalls(lines)
     if seen[l.id] ~= key then
       seen[l.id] = key
       local siren = isPenalty(l) and store.siren > 0
-      if siren or store.sound > 0 then calls.pending[#calls.pending + 1] = { id = l.id, siren = siren, fanfare = l.img == "winner" and not siren } end
+      if siren or store.sound > 0 then fresh[#fresh + 1] = { id = l.id, siren = siren, fanfare = l.img == "winner" and not siren } end
     end
   end
+  -- 2.0: one sound per burst. Banners that arrive in the same payload (a flag and its penalty, the start of a caution) sound once each KIND: one siren if any is a penalty, one fanfare if the winner is there,
+  -- and one radio call when it is neither (not one per banner).
+  local siren, fanfare, radio
+  for _, c in ipairs(fresh) do
+    if c.siren then siren = siren or c elseif c.fanfare then fanfare = fanfare or c else radio = radio or c end
+  end
+  if siren then calls.pending[#calls.pending + 1] = siren end
+  if fanfare then calls.pending[#calls.pending + 1] = fanfare end
+  if radio and not siren and not fanfare then calls.pending[#calls.pending + 1] = radio end
   for id in pairs(seen) do if not ids[id] then seen[id] = nil end end
 end
 
@@ -413,6 +428,24 @@ safe(function()
   end)
 end)
 
+-- 2.0: the stop and go this car owes ("acc=2.0;need=5": seconds stood still of the seconds to stand; "" = none), for the delta window's clock
+local stopgo, stopgoAt = nil, -1e9
+local function parseStopgo(payload)
+  if payload == "" then return false end
+  if type(payload) ~= "string" or #payload > 60 then return nil end
+  local f = {}
+  for k, v in payload:gmatch("(%a+)=([^;]*)") do f[k] = v end
+  local acc, need = tonumber(f.acc), tonumber(f.need)
+  if not acc or not need or acc ~= acc or need ~= need or need < 1 or need > 60 or acc < 0 or acc > need + 1 then return nil end
+  return { acc = math.min(acc, need), need = need }
+end
+safe(function()
+  ac.onSharedEvent("HLH.Stopgo.state", function(data)
+    local d = parseStopgo(data)
+    if d == false then stopgo = nil elseif d then stopgo, stopgoAt = d, clock end
+  end)
+end)
+
 local function broadcast(key, data) return safe(function() ac.broadcastSharedEvent(key, data) return true end) end
 
 function script.update(dt)
@@ -452,11 +485,11 @@ function script.update(dt)
     if clock - groups.flags.drawnAt < 0.5 then   -- the payload says which windows are open (the script draws itself the banners of a group that is not, when the main one is not either)
       local open = {}
       for _, name in ipairs({ "flags", "alerts", "info", "msgs" }) do if clock - groups[name].drawnAt < 0.5 then open[#open + 1] = name end end
-      if (clock - deltaDrawnAt < 0.5) or (delta and clock - deltaAt < 1.0) then open[#open + 1] = "delta" end
+      if (clock - deltaDrawnAt < 0.5) or (delta and clock - deltaAt < 1.0) or (stopgo and clock - stopgoAt < 1.0) then open[#open + 1] = "delta" end
       broadcast(KEY_ALIVE, table.concat(open, ","))
     end
   end
-  if store.lang ~= lastLang or store.units ~= lastUnits or clock - langAt >= 2 then langAt, lastLang, lastUnits = clock, store.lang, store.units; broadcast(KEY_LANG, store.lang); broadcast(KEY_UNITS, store.units == "mph" and "mph" or "kmh"); broadcast("HLH.Banners.version", "1.9.1") end   -- (the hub tells the server, which says when there is a newer release: keep it equal to the manifest)
+  if store.lang ~= lastLang or store.units ~= lastUnits or clock - langAt >= 2 then langAt, lastLang, lastUnits = clock, store.lang, store.units; broadcast(KEY_LANG, store.lang); broadcast(KEY_UNITS, store.units == "mph" and "mph" or "kmh"); broadcast("HLH.Banners.version", "2.0") end   -- (the hub tells the server, which says when there is a newer release: keep it equal to the manifest)
 end
 
 -- ---- drawing: ImGui through CSP's ui.*, inside the window's own area -----------------------------------------------------------------------------------------------------------------------------
@@ -535,6 +568,15 @@ local function drawCapsule(e, k, x0)   -- at x0, the top-left of its place in th
     if c.pop == 1 and sc == 1 then i1, i2 = vec2(math.floor(i1.x + 0.5), math.floor(i1.y + 0.5)), vec2(math.floor(i2.x + 0.5), math.floor(i2.y + 0.5)) end   -- (at rest on whole pixels: a picture between pixels is drawn soft)
     safe(ui.drawImage, ip, i1, i2, rgbm(1, 1, 1, fade))
   end
+  if e.chip and tw <= 1 and sc == 1 then   -- 2.0: a secondary flag that has folded to its icon keeps a small "+N" chip (N = 1..4: the order in which the secondary flags came), so the icons can be told apart and counted
+    local cs = 13 * k
+    local c1 = vec2(p2.x - cs * 1.7 - 1, b2.y - cs * 0.8)   -- (inside the capsule: the column keeps its width)
+    ui.drawRectFilled(c1, c1 + vec2(cs * 1.7, cs), rgbm(0.047, 0.047, 0.055, 0.96 * fade), cs / 2)
+    safe(ui.drawRect, c1, c1 + vec2(cs * 1.7, cs), rgbm(col[1], col[2], col[3], fade), cs / 2, nil, 1)
+    local cclip = haveClip() and (pcall(ui.pushClipRect, c1, c1 + vec2(cs * 1.7, cs), true))
+    drawGlyphText(c1.x + cs * 0.12, c1.y + cs * 0.1, "+" .. e.chip, "s", 9.5 * k, rgbm(1, 1, 1, fade), 1e9, cclip)
+    if cclip then ui.popClipRect() end
+  end
   if tw > 1 and sc == 1 then   -- the text, inside its own clip: nothing is ever drawn outside the panel (without a clip it is drawn only once the panel is fully open)
     local t1 = p1 + vec2((PAD + BADGE + GAP) * k, 0)
     local t2 = vec2(p2.x - 4, p2.y)
@@ -560,6 +602,12 @@ local function drawGroup(name, dt)
   local x0 = ui.getCursor()
   local rows = math.max(1, store.rows or 8)
   local slot = (CAPH + 8) * k
+  if name == "flags" then   -- 2.0: the first banner of the main window is THE flag; the others (up to 4) are secondary: once folded to their icon each carries its chip +1, +2, +3, +4
+    local n = 0
+    for i, e in ipairs(entries) do
+      if i > 1 and e.cap.w < 0.02 and e.cap.s ~= "close" then n = n + 1; e.chip = math.min(n, 4) else e.chip = nil end
+    end
+  end
   -- A column is as wide as its widest capsule as drawn this frame; when all capsules fold to icons it occupies only an icon's width (~56-70 px)
   -- and the next column glides smoothly to sit right beside it, leaving no awkward empty void. A capsule with a wrapped reason is taller: the ones under it move down.
   local ci, acc, colH = 0, 0, 0
@@ -624,44 +672,73 @@ local function deltaDemo(t)   -- (shown while the script sends nothing, so the w
   for i = 1, 20 do res[i] = i < math.floor(ph / 24 * 20) + 1 and (i > 12 and d < -0.2 and "0" or "1") or "." end
   return { d = d, n = d < -0.2 and (ph > 18 and 2 or 1) or 0, sec = math.floor(ph / 24 * 20) % 20 + 1, tol = 0.2, cap = 0.8, v = 62, res = table.concat(res), j = d, lim = 0, need = 2 }
 end
+local SG_COL = { 0.95, 0.45, 0.15 }
 local function renderDelta(x0, allowDemo)
   local k = store.scale
-  local data = delta and clock - deltaAt < 1.0 and delta or nil
-  local W, Hh = 300 * k, 104 * k
-  if not data and allowDemo and (store.demo ~= 0 or moving) then data = deltaDemo(clock) end   -- (the demo only in the delta window itself, never as the main window's fallback)
-  if data then
-    local clip = haveClip()
-    if clip then ui.pushClipRect(x0, x0 + vec2(W, Hh)) end
-    local en = store.lang == "en"
-    local col = data.j > 0.15 and { 0.263, 0.627, 0.278 } or data.j >= -data.tol and { 1, 0.757, 0.027 } or { 0.898, 0.224, 0.208 }   -- (the colour and the hint follow what the judge counts; the number is the real delta)
-    ui.drawRectFilled(x0, x0 + vec2(W, Hh), rgbmO(0.047, 0.047, 0.055, 0.94), 12 * k)
-    pcall(ui.drawRect, x0, x0 + vec2(W, Hh), rgbmO(0.165, 0.173, 0.192, 1), 12 * k, nil, 1)
-    drawGlyphText(x0.x + 12 * k, x0.y + 9 * k, string.format("DELTA %d/20", data.sec), "s", 11 * k, rgbmO(0.68, 0.71, 0.76, 1), 1e9, false)
-    local num = string.format("%s%.2f", data.d >= 0 and "+" or "-", math.abs(data.d))
+  local vsc = delta and clock - deltaAt < 1.0 and delta or nil
+  local sg = stopgo and clock - stopgoAt < 1.0 and stopgo or nil
+  if not vsc and not sg and allowDemo and (store.demo ~= 0 or moving) then vsc = deltaDemo(clock) end   -- (the demo only in the delta window itself, never as the main window's fallback)
+  if not vsc and not sg then return 300 * k, 0 end
+  -- 2.0: two bars. The delta of a VSC / FCY (with its 20 sectors) and the clock of the stop and go. The big number is the stop and go's seconds left (-5 ... 0) while only it runs, the delta when a VSC / FCY
+  -- is out (the stop and go keeps counting underneath, in its own bar).
+  local W = 300 * k
+  local Hh = ((vsc and 104 or 76) + (vsc and sg and 30 or 0)) * k
+  local clip = haveClip()
+  if clip then ui.pushClipRect(x0, x0 + vec2(W, Hh)) end
+  local en = store.lang == "en"
+  local grey = { 0.68, 0.71, 0.76 }
+  ui.drawRectFilled(x0, x0 + vec2(W, Hh), rgbmO(0.047, 0.047, 0.055, 0.94), 12 * k)
+  pcall(ui.drawRect, x0, x0 + vec2(W, Hh), rgbmO(0.165, 0.173, 0.192, 1), 12 * k, nil, 1)
+  local by = x0.y + 50 * k
+  local function bar(y, frac, col, fromMid, d)   -- a bar of the window's width: from the left (a clock) or from the middle (a delta)
+    ui.drawRectFilled(vec2(x0.x + 12 * k, y), vec2(x0.x + W - 12 * k, y + 8 * k), rgbmO(0.106, 0.114, 0.133, 1), 4 * k)
+    local mid, half = x0.x + W / 2, (W - 24 * k) / 2
+    if fromMid then
+      local len = clamp(math.abs(d) / math.max(frac, 1.2), 0, 1) * half
+      ui.drawRectFilled(vec2(d >= 0 and mid or mid - len, y), vec2(d >= 0 and mid + len or mid, y + 8 * k), rgbmO(col[1], col[2], col[3], 1), 4 * k)
+      ui.drawRectFilled(vec2(mid - 1, y - 2 * k), vec2(mid + 1, y + 10 * k), rgbmO(1, 1, 1, 0.6), 0)
+    elseif frac > 0 then
+      ui.drawRectFilled(vec2(x0.x + 12 * k, y), vec2(x0.x + 12 * k + clamp(frac, 0, 1) * 2 * half, y + 8 * k), rgbmO(col[1], col[2], col[3], 1), 4 * k)
+    end
+  end
+  local function right(text, y, size, col, a) drawGlyphText(x0.x + W - 12 * k - #text * ADV * size, y, text, "s", size, rgbmO(col[1], col[2], col[3], a or 1), 1e9, false) end
+  if vsc then
+    local col = vsc.j > 0.15 and { 0.263, 0.627, 0.278 } or vsc.j >= -vsc.tol and { 1, 0.757, 0.027 } or { 0.898, 0.224, 0.208 }   -- (the colour and the hint follow what the judge counts; the number is the real delta)
+    drawGlyphText(x0.x + 12 * k, x0.y + 9 * k, string.format("DELTA %d/20", vsc.sec), "s", 11 * k, rgbmO(grey[1], grey[2], grey[3], 1), 1e9, false)
+    local num = string.format("%s%.2f", vsc.d >= 0 and "+" or "-", math.abs(vsc.d))
     local size = 36 * k
     drawGlyphText(x0.x + W - 12 * k - #num * ADV * size, x0.y + 4 * k, num, "t", size, rgbmO(col[1], col[2], col[3], 1), 1e9, false)
-    local by = x0.y + 50 * k   -- the bar: zero in the middle, the delta fills one way
-    ui.drawRectFilled(vec2(x0.x + 12 * k, by), vec2(x0.x + W - 12 * k, by + 8 * k), rgbmO(0.106, 0.114, 0.133, 1), 4 * k)
-    local mid, half = x0.x + W / 2, (W - 24 * k) / 2
-    local len = clamp(math.abs(data.d) / math.max(data.cap, 1.2), 0, 1) * half
-    ui.drawRectFilled(vec2(data.d >= 0 and mid or mid - len, by), vec2(data.d >= 0 and mid + len or mid, by + 8 * k), rgbmO(col[1], col[2], col[3], 1), 4 * k)
-    ui.drawRectFilled(vec2(mid - 1, by - 2 * k), vec2(mid + 1, by + 10 * k), rgbmO(1, 1, 1, 0.6), 0)
+    bar(by, vsc.cap, col, true, vsc.d)
     local cw = (W - 24 * k - 19 * 2 * k) / 20   -- the 20 sectors
     for i = 1, 20 do
-      local r = data.res:sub(i, i)
+      local r = vsc.res:sub(i, i)
       local c = r == "1" and { 0.263, 0.627, 0.278 } or r == "0" and { 0.898, 0.224, 0.208 } or { 0.165, 0.173, 0.2 }
       local cx = x0.x + 12 * k + (i - 1) * (cw + 2 * k)
       ui.drawRectFilled(vec2(cx, by + 17 * k), vec2(cx + cw, by + 25 * k), rgbmO(c[1], c[2], c[3], 1), 2 * k)
-      if i == data.sec then pcall(ui.drawRect, vec2(cx - 1, by + 16 * k), vec2(cx + cw + 1, by + 26 * k), rgbmO(1, 1, 1, 1), 2 * k, nil, 1) end
+      if i == vsc.sec then pcall(ui.drawRect, vec2(cx - 1, by + 16 * k), vec2(cx + cw + 1, by + 26 * k), rgbmO(1, 1, 1, 1), 2 * k, nil, 1) end
     end
-    local hint = data.j < -data.tol and (en and "SLOW DOWN" or "REDUCE") or data.j < 0.15 and (en and "AT THE LIMIT" or "AL LIMITE") or ""
+    local hint = vsc.j < -vsc.tol and (en and "SLOW DOWN" or "REDUCE") or vsc.j < 0.15 and (en and "AT THE LIMIT" or "AL LIMITE") or ""
     drawGlyphText(x0.x + 12 * k, x0.y + 82 * k, hint, "s", 11 * k, rgbmO(col[1], col[2], col[3], 1), 1e9, false)
-    local st = data.lim > 0 and limText(data.lim, en) or ((en and "STRIKES " or "AVISOS ") .. data.n .. "/" .. data.need)   -- (a delta by speed shows the limit; one by sectors, its strikes)
-    drawGlyphText(x0.x + W - 12 * k - #st * ADV * 11 * k, x0.y + 82 * k, st, "s", 11 * k, data.lim > 0 and rgbmO(1, 1, 1, 1) or rgbmO(0.68, 0.71, 0.76, 1), 1e9, false)
-    if clip then ui.popClipRect() end
-    return W, Hh
+    local st = vsc.lim > 0 and limText(vsc.lim, en) or ((en and "STRIKES " or "AVISOS ") .. vsc.n .. "/" .. vsc.need)   -- (a delta by speed shows the limit; one by sectors, its strikes)
+    right(st, x0.y + 82 * k, 11 * k, vsc.lim > 0 and { 1, 1, 1 } or grey)
+    if sg then   -- the clock keeps counting under a VSC / FCY: its own row, small
+      local y = x0.y + 104 * k
+      drawGlyphText(x0.x + 12 * k, y + 2 * k, "STOP & GO", "s", 11 * k, rgbmO(SG_COL[1], SG_COL[2], SG_COL[3], 1), 1e9, false)
+      right(string.format("%d / %d s", math.floor(sg.acc), sg.need), y + 2 * k, 11 * k, SG_COL)
+      bar(y + 16 * k, sg.acc / sg.need, SG_COL, false)
+    end
+  else   -- only the stop and go: its seconds left, counting down to 0, and its bar filling
+    local left = math.max(0, math.ceil(sg.need - sg.acc - 1e-6))
+    drawGlyphText(x0.x + 12 * k, x0.y + 9 * k, "STOP & GO", "s", 11 * k, rgbmO(grey[1], grey[2], grey[3], 1), 1e9, false)
+    local num = left == 0 and "0" or ("-" .. left)
+    local size = 36 * k
+    drawGlyphText(x0.x + W - 12 * k - #num * ADV * size, x0.y + 4 * k, num, "t", size, rgbmO(SG_COL[1], SG_COL[2], SG_COL[3], 1), 1e9, false)
+    bar(by, sg.acc / sg.need, SG_COL, false)
+    drawGlyphText(x0.x + 12 * k, x0.y + 62 * k, en and "STAND STILL IN YOUR BOX" or "QUIETO EN TU BOX", "s", 11 * k, rgbmO(SG_COL[1], SG_COL[2], SG_COL[3], 1), 1e9, false)
+    right(string.format("%d / %d s", math.floor(sg.acc), sg.need), x0.y + 62 * k, 11 * k, grey)
   end
-  return W, 0
+  if clip then ui.popClipRect() end
+  return W, Hh
 end
 
 function script.windowBanners(dt)
@@ -704,7 +781,7 @@ end
 local function pct(v) return v == 0 and "off" or (v .. "%") end
 
 function script.windowSettings(dt)
-  ui.text("HLH Banners 1.9.1")
+  ui.text("HLH Banners 2.0")
   if ui.button(menu("move") .. ": " .. (moving and menu("on") or "off")) then moving = not moving; demoT = 0 end
   if ui.button(menu("size") .. ": " .. math.floor(store.scale * 100 + 0.5) .. "%") then store.scale = cycle(SCALES, store.scale) end
   if ui.button(menu("opacity") .. ": " .. (store.opacity or 100) .. "%") then store.opacity = cycle(OPACITIES, store.opacity or 100) end
