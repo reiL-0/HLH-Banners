@@ -14,6 +14,7 @@ local rec, handlers, bcast, cur, depth, plays, dummies, fontDepth = {}, {}, {}, 
 ac = { storage = function(t) local s = {}; for k, v in pairs(t) do s[k] = v end; s.demo = 2; return s end,   -- (an install from an early version that left the demo on)
        FolderID = { ScriptOrigin = 1 }, getFolder = function() return "/app" end,
        onSharedEvent = function(k, cb) handlers[k] = cb end, broadcastSharedEvent = function(k, d) bcast[#bcast + 1] = { k, d } end }
+local function dW() local m = 0; for _, d in ipairs(dummies) do m = math.max(m, d.x) end; return m end   -- (the window is as wide as its widest block: Pista and, 2.0, the secondary row under it)
 local function reset() rec = { rects = {}, texts = {}, images = {}, unclipped = 0, glyphs = {}, unclippedGlyph = 0, sources = {}, nsources = 0 }; dummies = {} end
 reset()
 ui = {
@@ -146,9 +147,9 @@ for _ = 1, 800 do   -- 40 s
   for _, src in ipairs(rec.images) do if src:find("/icons/", 1, true) then icons = icons + 1 end end
   maxIcons = math.max(maxIcons, icons)
   local txt = frameText()
-  if icons >= 7 and not txt:find("AMARILLA", 1, true) and not txt:find("BOXESCERRADOS", 1, true) and txt:find("BANDERAAZUL", 1, true) and txt:find("GANADOR", 1, true) then folded = true end
+  if icons >= 5 and not txt:find("AMARILLA", 1, true) and not txt:find("BOXESCERRADOS", 1, true) and txt:find("NEGRAYBLANCA", 1, true) and txt:find("GANADOR", 1, true) then folded = true end
 end
-assert(maxIcons >= 8, "eight banners on screen at once: " .. maxIcons)
+assert(maxIcons >= 6 and maxIcons <= 8, "2.0: a state, two alerts and three icons (a closing capsule may linger a moment): " .. maxIcons)
 assert(folded, "a moment with the information banners as icons only while the instruction and the winner still show their text")
 H.store.demo = 1
 
@@ -191,11 +192,10 @@ local function layout(rows)
   return maxH, maxW, maxX, maxN
 end
 local h3, w3, x3, n3 = layout(3)
-assert(h3 <= 4 * 64 + 3, "three rows at most (and, 1.7, the room of one more under them): " .. h3)
-assert(x3 > 100 and n3 >= 8, "the rest start a new column to the right, and all eight are drawn: x=" .. x3 .. " n=" .. n3)
+assert(h3 <= 6 * 64 + 3, "three rows at most, one more under them, and the secondary row under those (2.0): " .. h3)
+assert(n3 >= 6, "2.0: the capsules and the icon row are drawn: n=" .. n3)
 local h12, w12, x12, n12 = layout(12)
-assert(x12 < 45 and n12 >= 8 and h12 >= 7 * 64, "twelve rows: a single column of eight: x=" .. x12 .. " h=" .. h12)   -- (2.0: < 45: a folded secondary flag has its chip inside the capsule; a second column would start past 100)
-assert(w3 > w12, "two or three columns are wider than one")
+assert(x12 < 1000 and n12 >= 6 and h12 >= 3 * 64, "twelve rows: the Pista column is single (2.0: the secondary row runs to the right, up to 3 folded or open capsules): x=" .. x12 .. " h=" .. h12)   -- (2.0: < 45: a folded secondary flag has its chip inside the capsule; a second column would start past 100)
 H.store.scale, H.store.rows, H.store.demo = 1.25, 5, 1
 
 -- the window never has to grow: with the room reserved its size is the same on every frame (a banner drawn outside the window is cut by the game until it grows); fitted, it changes with the banners
@@ -205,9 +205,9 @@ local function sizes(reserve)
   local seenSizes, n, covered = {}, 0, true
   for _ = 1, 800 do
     frame(0.05)
-    local key = math.floor(dummies[1].x) .. "x" .. math.floor(cur.y)
+    local key = math.floor(dW()) .. "x" .. math.floor(cur.y)
     if not seenSizes[key] then seenSizes[key] = true; n = n + 1 end
-    for _, r in ipairs(rec.rects) do if r[2].x > dummies[1].x + 1e-6 or r[2].y > cur.y + 2 then covered = false end end
+    for _, r in ipairs(rec.rects) do if r[2].x > dW() + 1e-6 or r[2].y > cur.y + 2 then covered = false end end
   end
   return n, covered
 end
@@ -222,26 +222,42 @@ do
   local function send(payload) handlers["HLH.Banners.lines"](payload) end
   for i = 1, 60 do if i % 3 == 1 then send("id=a;img=flag-yellow;kind=info;c=1,0.7,0;title=AMARILLA;sub=PRECAUCION EN PISTA;ev=1") end; frame(0.05) end
   assert(dummies[1].x <= 320 and cur.y <= 2 * 64 + 2, "one banner: a window of one banner and the room of the next: " .. dummies[1].x .. "x" .. cur.y)
-  -- a penalty goes to the messages window (whatever grp the hub of 1.6 sent) and its long reason wraps: a taller capsule, not a giant one
+  -- a penalty goes to the director's line under the delta (whatever grp the hub of 1.6 sent) and its long reason wraps: a taller box, not a giant one
   local PEN = "id=pen;img=penalty;kind=action;c=0.74,0.74,0.74;title=PENALIZACION;sub=NO RESPETASTE EL RITMO DE VSC (0.42 S DE MAS) - DRIVE-THROUGH (3 VUELTAS);ev=1;grp=flags"
-  local inFlags, inMsgs, maxW, maxH = false, false, 0, 0
+  local inFlags, maxW, maxH = false, 0, 0
   for i = 1, 60 do
     if i % 3 == 1 then send(PEN) end
     frame(0.05)
-    script.windowMessages(0.05)
-    for _, e in ipairs(H.groups.msgs.entries) do if e.id == "pen" then inMsgs = true end end
-    if i > 35 then for _, e in ipairs(H.groups.flags.entries) do if e.id == "pen" then inFlags = true end end end   -- (the first frames, before the messages window has been drawn once, the main one takes it)
+    script.windowDelta(0.05)
+    for _, e in ipairs(H.groups.flags.entries) do if e.id == "pen" then inFlags = true end end
     for _, r in ipairs(rec.rects) do maxW = math.max(maxW, r[2].x - r[1].x); maxH = math.max(maxH, r[2].y - r[1].y) end
   end
-  assert(inMsgs and not inFlags, "a penalty is drawn in the messages window")
-  assert(maxW < 360 and maxH > 56 + 13, "its reason wraps: a capsule " .. maxW .. " wide and " .. maxH .. " tall")
+  assert(H.dirCount() == 1 and not inFlags, "a penalty is the director's line, not a capsule of Pista")
+  assert(maxW < 360 and maxH > 56 + 13, "its reason wraps: a box " .. maxW .. " wide and " .. maxH .. " tall")
+  -- 2.0: the director's box holds several notices AT ONCE (no rotation), an instruction goes there too, and a silent line is drawn with no call
+  local function L(id, img, title, sub, extra) return "id=" .. id .. ";img=" .. img .. ";kind=action;c=0.3,0.6,0.9;title=" .. title .. ";sub=" .. sub .. ";ev=1" .. (extra or "") end
+  local MULTI = table.concat({ PEN, L("fo", "frozen-order", "ORDEN CONGELADO", "MANTEN TU POSICION"), L("sw", "swap-due", "RELEVOS PENDIENTES", "ENTRA A BOXES"), L("fu", "form-up", "FORMACION", "DETRAS DEL PACE CAR") }, "\n")
+  local maxDir, seenAll = 0, false
+  for i = 1, 90 do
+    if i % 3 == 1 then send(MULTI) end
+    frame(0.05); script.windowDelta(0.05)
+    maxDir = math.max(maxDir, H.dirCount())
+    local tx = frameText(); if tx:find("ORDEN", 1, true) and tx:find("RELEVOS", 1, true) and tx:find("PENALIZACION", 1, true) then seenAll = true end
+  end
+  assert(maxDir == 4 and seenAll, "penalty, frozen order and swap are director lines (not capsules of Pista), and 3 are drawn together: " .. maxDir)
+  local SIL = L("pl", "pit-limit", "LIMITE EN BOXES", "80 KM/H", ";grp=info;silent=1")
+  local before = plays
+  for i = 1, 30 do if i % 3 == 1 then send(SIL) end; frame(0.05) end
+  assert(plays == before, "a silent line is drawn but makes no radio call")
+  for i = 1, 30 do if i % 3 == 1 then send((SIL:gsub("silent=1;?", ""):gsub("pit%-limit", "pit-limit"):gsub("id=pl", "id=pl2"))) end; frame(0.05) end
+  assert(plays > before, "the same line without silent does call")
   local w = H.wrapSub("NO RESPETASTE EL RITMO DE VSC (IBA 0.42 S MAS RAPIDO DE LO PERMITIDO) - DRIVE-THROUGH (3 VUELTAS)")
   assert(#w >= 3 and #w <= 4, "wrapped in a few lines: " .. #w)
   for _, t in ipairs(w) do assert(#t <= 30, "each line fits: " .. t) end
   assert(#H.wrapSub("RITMO 60 KM/H") == 1 and #H.wrapSub("") == 1, "a short line stays one line")
   assert(H.wrapSub("ÑÑÑÑÑÑÑÑÑÑ ÑÑÑÑÑÑÑÑÑÑ ÑÑÑÑÑÑÑ")[2] == nil, "letters, not bytes: 28 accented letters are one line")
   -- horizontal: one row, left to right
-  for i = 1, 60 do if i % 3 == 1 then send("id=a;img=flag-yellow;kind=action;c=1,0.7,0;title=A;sub=B;ev=1\nid=b;img=flag-red;kind=action;c=1,0,0;title=C;sub=D;ev=1") end; H.store.rows = 1; frame(0.05) end
+  for i = 1, 60 do if i % 3 == 1 then send("id=a;img=flag-yellow;kind=action;c=1,0.7,0;title=A;sub=B;ev=1\nid=b;img=flag-blue;kind=action;c=1,0,0;title=C;sub=D;ev=1") end; H.store.rows = 1; frame(0.05) end
   local ys, xs = {}, {}
   for _, r in ipairs(rec.rects) do ys[#ys + 1] = r[1].y; xs[#xs + 1] = r[1].x end
   table.sort(ys); table.sort(xs)
@@ -249,7 +265,7 @@ do
   -- and never on top of each other while one opens (the column after it moves right at once)
   local over = false
   for i = 1, 60 do
-    if i % 3 == 1 then send("id=a;img=flag-yellow;kind=action;c=1,0.7,0;title=AMARILLA LARGA;sub=PRECAUCION EN PISTA;ev=1\nid=b;img=flag-red;kind=action;c=1,0,0;title=C;sub=D;ev=1\nid=c;img=flag-blue;kind=action;c=0,0,1;title=E;sub=F;ev=" .. (i < 30 and 1 or 2)) end
+    if i % 3 == 1 then send("id=a;img=flag-yellow;kind=action;c=1,0.7,0;title=AMARILLA LARGA;sub=PRECAUCION EN PISTA;ev=1\nid=b;img=flag-blue;kind=action;c=1,0,0;title=C;sub=D;ev=1\nid=c;img=give-back;kind=action;c=0,0,1;title=E;sub=F;ev=" .. (i < 30 and 1 or 2)) end
     frame(0.05)
     local caps = {}
     for j = 1, #rec.rects, 3 do caps[#caps + 1] = rec.rects[j] end   -- (each capsule draws its panel, its border, its badge)
@@ -273,7 +289,7 @@ do
   local EMPTY = ""
   for i = 1, 100 do if i % 3 == 1 then send(EMPTY) end; frame(0.05) end   -- (whatever an earlier scenario left closes)
   local FOUR = "id=a;img=flag-yellow;kind=info;c=1,0.7,0;title=PRECAUCION EN PISTA LARGA;sub=TEXTO LARGO PARA OCUPAR MUCHO ANCHO;ev=1\n"
-    .. "id=b;img=flag-blue;kind=action;c=0,0.4,1;title=AZUL;sub=X;ev=1\nid=c;img=flag-red;kind=action;c=1,0,0;title=ROJA;sub=Y;ev=1\nid=d;img=flag-black;kind=action;c=0.5,0.5,0.5;title=NEGRA;sub=Z;ev=1"
+    .. "id=b;img=flag-blue;kind=action;c=0,0.4,1;title=AZUL;sub=X;ev=1\nid=c;img=give-back;kind=action;c=1,0,0;title=DEVUELVE;sub=Y;ev=1\nid=d;img=track-limits;kind=info;c=0.5,0.5,0.5;title=LIMITES;sub=Z;ev=1"
   local lo, hi, folded = 1e9, -1e9, false
   for i = 1, 240 do   -- 12 s
     if i % 3 == 1 then send(FOUR) end
@@ -452,39 +468,67 @@ local p0 = plays
 pressed.Mover = true; script.windowSettings(0.05); pressed.Mover = nil
 reset(); cur = V(0, 0); depth = 0
 for _ = 1, 60 do script.update(0.05) end
-assert(#H.groups.flags.entries + #H.groups.alerts.entries + #H.groups.info.entries + #H.groups.msgs.entries == 4, "moving shows four test banners (1.7: the messages window too) (a window that is not open hands its one to the main window)")
+assert(#H.groups.flags.entries == 1 and H.dirCount() == 1, "moving shows a test banner in Pista and one in the director's line")
 assert(plays == p0, "moving makes no sound")
 pressed.Mover = true; script.windowSettings(0.05); pressed.Mover = nil
 for _ = 1, 80 do script.update(0.05) end
 ui.button = function() return false end
--- ---- groups: the alerts and the info have their own windows; a group whose window is not open puts its banners in the main one ---------------------------------------------------------------------
+-- ---- 2.0 Pista: one track state, two alerts at most (a critical one always), the rest as up to 3 icons and "+N" ---------------------------------------------------------------------
 H.store.demo = 0
 local G = H.groups
 local function gframe(dt, open)   -- `open`: the windows drawn this frame
   script.update(dt)
   reset(); cur = V(0, 0); depth = 0
-  for _, name in ipairs(open) do script[({ flags = "windowBanners", alerts = "windowAlerts", info = "windowInfo" })[name]](dt) end
+  for _, name in ipairs(open) do script[({ flags = "windowBanners", delta = "windowDelta" })[name]](dt) end
 end
 local ALERT = "id=azul;img=flag-blue;kind=action;c=0.16,0.47,1;title=AZUL;sub=DEJA PASAR;ev=1;grp=alerts"
-local INFO = "id=lim;img=track-limits;kind=info;c=0.36,0.42,0.75;title=LIMITES;sub=;ev=1"   -- (no grp: it goes by its icon)
+local INFO = "id=lim;img=pits-open;kind=info;c=0.36,0.42,0.75;title=BOXES;sub=;ev=1"   -- (no grp: it goes by its icon)
 local FLAG = "id=flag;img=flag-yellow;kind=info;c=1,0.757,0.027;title=AMARILLA;sub=;ev=1"
 local function feed(payload, frames_, open) for i = 1, frames_ do if i % 3 == 1 then handlers["HLH.Banners.lines"](payload) end gframe(0.05, open) end end
 local ALL = ALERT .. "\n" .. INFO .. "\n" .. FLAG
-feed("", 6, { "flags", "alerts", "info" })   -- (the windows are drawn once before the banners come: that is how the app knows they are open)
-feed(ALL, 12, { "flags", "alerts", "info" })
-assert(#G.flags.entries == 1 and G.flags.entries[1].line.id == "flag" and #G.alerts.entries == 1 and G.alerts.entries[1].line.id == "azul" and #G.info.entries == 1 and G.info.entries[1].line.id == "lim", "each banner in the window of its group (by grp, else by its icon)")
+feed("", 6, { "flags" })
+feed(ALL, 12, { "flags" })
+assert(#G.flags.entries == 2 and G.flags.entries[1].line.id == "flag" and G.flags.entries[2].line.id == "azul" and #H.chipRow.lines == 1 and H.chipRow.lines[1].id == "lim" and H.chipRow.more == 0, "the state, the alert, and the information as an icon")
 alive = 0; bcast = {}
-feed(ALL, 12, { "flags", "alerts", "info" })
+feed(ALL, 12, { "flags" })
 local payloads = {} for _, b in ipairs(bcast) do if b[1] == "HLH.Banners.alive" then payloads[b[2]] = true end end
-assert(payloads["flags,alerts,info"], "the heartbeat says which windows are open")
-feed(ALL, 30, { "flags", "info" })   -- the alerts window is closed
-assert(#G.alerts.entries == 0 and #G.flags.entries == 2 and #G.info.entries == 1, "a group whose window is closed shows its banners in the main one")
-feed(ALL, 30, { "alerts" })   -- the main window is closed too: the heartbeat stops (the script draws them itself)
+assert(payloads["flags"], "the heartbeat says which windows are open")
+feed(ALL, 30, { "delta" })   -- the main window is closed: the heartbeat stops (the script draws them itself)
 bcast = {}
-feed(ALL, 12, { "alerts" })
+feed(ALL, 12, { "delta" })
 for _, b in ipairs(bcast) do assert(b[1] ~= "HLH.Banners.alive", "no heartbeat without the main window") end
 assert(H.parseLines(ALERT) and H.parseLines(ALERT)[1].grp == "alerts" and H.parseLines((ALERT:gsub("grp=alerts", "grp=elsewhere"))) == nil and H.parseLines(FLAG)[1].grp == nil, "grp is one of the known groups or absent")
-assert(H.groupOf("flag-blue") == "alerts" and H.groupOf("danger-ahead") == "alerts" and H.groupOf("track-limits") == "info" and H.groupOf("flag-yellow") == "flags" and H.groupOf("winner") == "flags", "the default group by icon")
+assert(H.groupOf("flag-blue") == "alerts" and H.groupOf("danger-ahead") == "alerts" and H.groupOf("track-limits") == "alerts" and H.groupOf("pits-open") == "info" and H.groupOf("flag-yellow") == "flags" and H.groupOf("winner") == "flags", "the default group by icon (2.1: my count of cuts is an alert: a capsule with its text, not a bare icon)")
+do   -- the rule itself
+  local function L(id, img) return { id = id, img = img } end
+  local lines = { L("y", "flag-yellow"), L("v", "flag-vsc"), L("r", "flag-red"), L("w", "flag-white"), L("b", "flag-blue"), L("g", "give-back"), L("d", "danger-ahead"),
+                  L("l", "track-limits"), L("p", "pits-open"), L("s", "pace-car") }
+  local shown, chips, more = H.layout(lines)
+  assert(shown[1].id == "r", "the gravest state wins")
+  assert(#shown == 3 and shown[2].id == "b" and shown[3].id == "g", "a state and two alerts")
+  assert(#chips == 3 and more == 4, "three icons and +4: " .. #chips .. " " .. more)
+  table.insert(lines, L("k", "flag-black"))
+  shown = H.layout(lines)
+  assert(#shown == 3 and shown[2].id == "k", "a critical alert always shows, and first")
+  table.insert(lines, L("k2", "flag-meatball"))
+  shown = H.layout(lines)
+  assert(#shown == 3 and shown[2].id == "k" and shown[3].id == "k2", "two critical ones take both places")
+  table.insert(lines, L("k3", "flag-bw"))
+  shown = H.layout(lines)
+  assert(#shown == 4, "a third critical one is never hidden either")
+  -- a cut that counts (text with how many are left) is critical: it shows with a VSC and two other alerts; "under review" is not
+  local function TL(sub) return { id = "t", img = "track-limits", title = "LÍMITES DE PISTA", sub = sub } end
+  local base = { L("v", "flag-vsc"), L("b", "flag-blue"), L("g", "give-back"), L("d", "danger-ahead") }
+  local function has(sh, id) for _, l in ipairs(sh) do if l.id == id then return true end end end
+  local sh1 = H.layout({ base[1], base[2], base[3], base[4], TL("LLEVAS 2/4 · TE QUEDAN 2") })
+  assert(has(sh1, "t") and has(sh1, "v"), "a counted cut is never folded into +N")
+  local hubTl = TL("LLEVAS 2/4 · TE QUEDAN 2"); hubTl.grp = "info"   -- (what the hub really sends)
+  assert(has(H.layout({ base[1], base[2], base[3], base[4], hubTl }), "t"), "a counted cut sent with grp=info is still critical")
+  local hubPit = { id = "p", img = "pit-now", grp = "flags" }
+  assert(has(H.layout({ base[1], hubPit }), "p"), "pit-now sent with grp=flags is an alert, not a second track state")
+  local sh2 = H.layout({ base[1], base[2], base[3], base[4], TL("EN REVISIÓN") })
+  assert(not has(sh2, "t"), "a cut under review stays a plain alert, folded past the two")
+end
 
 -- ---- the delta window: its own event, validated; drawn inside its own area; a demo while nothing arrives so it can be found and moved ---------------------------------------------------------------
 local DOK = "d=-0.31;n=1;sec=7;tol=0.20;cap=0.80;v=72;res=1110111.....0......."
@@ -580,7 +624,7 @@ for _ = 1, 12 do   -- (the clock moves 0.1 s at most per update: a heartbeat eve
 end
 local pb = {} for _, b in ipairs(bcast) do if b[1] == "HLH.Banners.alive" then pb[b[2]] = true end end
 local ks = {} for k in pairs(pb) do ks[#ks + 1] = k end table.sort(ks)
-assert(pb["flags,delta"] or pb["flags,alerts,info,delta"], "alive includes delta when windowDelta is drawn: " .. table.concat(ks, " | "))
+assert(pb["flags,delta"], "alive includes delta when windowDelta is drawn: " .. table.concat(ks, " | "))
 
 print("lua app ok")
 -- 1.9.1: the opacity (40..100 %) cycles from the settings window and a banner is drawn at it (the border is the badge colour at the capsule's fade x the opacity)
@@ -600,11 +644,47 @@ do
   frames(60, "id=a1;img=flag-yellow;kind=info;c=1,0.75,0.03;title=AMARILLA;sub=x;ev=1\nid=a2;img=pits-closed;kind=info;c=0.9,0.3,0.3;title=BOXES;sub=x;ev=1\nid=a3;img=restart-lap;kind=info;c=1,1,1;title=REINICIO;sub=x;ev=1")
   assert((plays or 0) - r0 == 1, "a burst of three banners: one radio call: " .. ((plays or 0) - r0))
 end
--- 2.0: the first banner of the main window is the flag; the others, once folded to their icon, carry their chips +1, +2
+-- 2.0: what does not get a capsule is an icon (3 at most), and "+N" for the rest
 do
   local PL = "id=f1;img=flag-yellow;kind=info;c=1,0.75,0.03;title=AMARILLA;sub=x;ev=1\nid=f2;img=pits-closed;kind=info;c=0.9,0.3,0.3;title=BOXES;sub=x;ev=1\nid=f3;img=restart-lap;kind=info;c=1,1,1;title=REINICIO;sub=x;ev=1"
-  frames(600, PL)   -- (10 s: the info ones have folded)
+  frames(50, PL)   -- (just arrived: 0.8 s, well before any 5 s fold)
+  assert(#H.groups.sec.entries == 2, "two secondary icons")
+  for _, e in ipairs(H.groups.sec.entries) do assert(e.cap.s == "open" or e.cap.s == "text", "a secondary line opens with what it means when it arrives: " .. e.id .. " " .. e.cap.s) end
+  frames(600, PL)
   reset(); cur = V(0, 0); depth = 0; script.windowBanners(0.016)
-  local ct = frameText()
-  assert(ct:find("+1", 1, true) and ct:find("+2", 1, true) and not ct:find("+3", 1, true), "two secondary flags folded: +1 and +2, the first one has no chip: " .. ct)
+  assert(#H.groups.flags.entries == 1 and #H.chipRow.lines == 2 and H.chipRow.more == 0, "one capsule and two icons")
+  for _, e in ipairs(H.groups.sec.entries) do assert(e.cap.s == "icon", "and folds to its small icon: " .. e.id .. " " .. e.cap.s) end
+  reset(); cur = V(0, 0); depth = 0; script.windowBanners(0.016); 
+  for _, e in ipairs(H.groups.sec.entries) do assert(H.capWidth(e, 0.62) < 45, "a folded icon of the secondary row is small: " .. H.capWidth(e, 0.62)) end
+end
+-- 2.0: my count of cuts is a capsule with its text in Pista (it was a bare icon once track-limits fell into the icon row)
+do
+  frames(300, "id=track-limits;img=track-limits;kind=action;c=0.36,0.42,0.75;title=LIMITES DE PISTA;sub=LLEVAS 2/5 - TE QUEDAN 3;ev=1")
+  reset(); cur = V(0, 0); depth = 0; script.windowBanners(0.016)
+  assert(frameText():find("LLEVAS2/5", 1, true) and #H.chipRow.lines == 0, "the counter of cuts is drawn with its text: " .. frameText())
+end
+
+-- 2.0: the stop and go's text lines (its count and the notice that gave it) show while the driver is still on the track, and go once he is serving it (the delta window's clock runs)
+do
+  local PLs = "id=stopgo;img=penalty;kind=action;c=0.95,0.45,0.15;title=STOP & GO 20 s;sub=0 / 20 s;ev=1\nid=pen1;img=penalty;kind=action;c=0.9,0.3,0.3;title=PENALIZACION;sub=stop & go 20 s - detente en boxes;ev=1\nid=pen2;img=penalty;kind=action;c=0.9,0.3,0.3;title=SANCION;sub=+6 s al resultado;ev=1"
+  local function sg(st) for _ = 1, 8 do handlers["HLH.Stopgo.state"](st); frames(10, PLs) end end   -- (the hub repeats it about every 150 ms: a state older than a second is gone)
+  sg("acc=0.0;need=20")
+  assert(H.dirCount() == 3, "on the track: the stop and go's lines are shown: " .. H.dirCount())
+  sg("acc=9.0;need=20")
+  assert(H.dirCount() == 1, "serving it: only the other sanction stays: " .. H.dirCount())
+  handlers["HLH.Stopgo.state"]("")
+end
+
+-- 2.0: a fourth secondary line is not lost: the row shows the 3 NEWEST in order of arrival, the oldest goes to "+1" and comes back when a place frees up
+do
+  local function L(id, img) return { id = id, img = img, kind = "info", c = { 1, 1, 1 }, title = id, sub = "", grp = "info" } end
+  local A, B, C, D = L("sx-a", "pits-closed"), L("sx-b", "restart-lap"), L("sx-c", "one-to-go"), L("sx-d", "drs-on")
+  local _, chips = H.layout({ A, B, C })
+  assert(#chips == 3 and chips[1].id == "sx-a", "three: all in the row")
+  local _, chips4, more4 = H.layout({ D, A, B, C })   -- (the hub may list them in any order: arrival counts)
+  assert(more4 == 1 and #chips4 == 3 and chips4[1].id == "sx-b" and chips4[3].id == "sx-d", "the fourth enters at the right and the oldest goes to +1: " .. chips4[1].id .. " " .. chips4[3].id)
+  local _, chips3, more3 = H.layout({ D, B, C })   -- (the oldest one ended)
+  assert(more3 == 0 and #chips3 == 3, "a place frees up: nothing is hidden")
+  local _, chipsA, moreA = H.layout({ A, B, C, D })   -- (A back: it is the newest now)
+  assert(moreA == 1 and chipsA[3].id == "sx-a", "one that comes back is the newest")
 end

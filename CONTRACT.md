@@ -25,6 +25,9 @@ id=flag;img=flag-yellow;kind=info;c=1,0.757,0.027;title=AMARILLA;sub=PRECAUCION 
   open shows its banners in the main one. Any other value refuses the payload.
   1.7: `msgs` too, the messages window: a penalty or a drive-through (icons `penalty`, `drive-through-pass`, `drive-through-pits`) always goes there whatever `grp` says, its sub line wrapped in up to
   four lines of 30 letters. An app before 1.7 refuses a payload with `grp=msgs` whole: a script should not send it.
+- `silent` (2.0, optional, `silent=1`): the banner is drawn like any other but makes no sound (no radio call, no siren). For what the script shows quietly (the pit-lane limit near the pit entry). An app before 2.0 ignores the field and would play its call: a script sends it only to an app that says 2.0 or more (`HLH.Banners.version`).
+- 2.0 director's box: the notices with icons `penalty`, `drive-through-pass`, `drive-through-pits` and the instructions `frozen-order`, `form-up`, `lane-choice`, `single-file`, `swap-due` are drawn under the delta, up to THREE at once, one under the other (no rotation). An instruction should carry its short sentence of what to do in `sub`.
+- 2.0 secondary row: what Pista does not draw as its one state or its two alerts (information, the other states) is up to 3 capsules in a row under it: each opens with its text, folds to its icon after 5 s and stays while the script sends it; the rest is a `+N`. A `track-limits` banner that counts a cut (a number in its text, not «REVISI» / «REVIEW») is critical: it is never folded, whatever `grp` says.
 - An empty string = no banners. A payload with **one** bad line is refused whole and changes nothing on the screen. If no payload arrives for 1 s the app falls back to its demo or to nothing.
 - The lines are **personal**: the script sends only what applies to this driver. The app does not filter or identify anyone.
 
@@ -37,6 +40,8 @@ id=flag;img=flag-yellow;kind=info;c=1,0.757,0.027;title=AMARILLA;sub=PRECAUCION 
 ## script -> app: event `HLH.Stopgo.state` (2.0, about every 150 ms; `""` when none)
 The stop and go this car owes: `acc=2.0;need=5` (seconds stood still, of the seconds to stand; need 1..60, acc 0..need). The delta window draws it as a clock: alone, the big number counts down (-3 ... 0) with its bar filling;
 with a VSC / FCY out the delta is the number and the clock keeps counting in its own row under the 20 sectors. Anything that does not fit is refused. The banner `id=stopgo` (icon `penalty`) goes with it as before.
+
+2.0 (two windows): the app has **Pista** (`banners`) and **Delta** (`delta`) plus settings. `grp` no longer opens windows: Pista shows ONE track state (the gravest: red, FCY, VSC, yellow, white; the winner above all), at most TWO alerts (a black / black-and-white / meatball flag is critical and never hidden, even past the two), and what is left as up to 3 icons plus `+N`. The director's notices (icons `penalty`, `drive-through-pass`, `drive-through-pits`, or `grp=msgs`) are drawn in Delta, in a line under the clock: one at a time, 6 s each, unfolding downwards and hidden when there is none. The delta, the stop and go clock and that line each appear only when they have data. The alive beat lists `flags` and, when Delta is drawn, `delta`.
 
 2.0 also: banners that arrive in one payload sound once per kind (one siren, one fanfare, one radio call); in the main window the first banner is the flag and the next ones, once folded to their icon, carry a chip +1..+4;
 the settings window has an Opacity button (40..100 %); a new version clears from the game's storage what it does not know.

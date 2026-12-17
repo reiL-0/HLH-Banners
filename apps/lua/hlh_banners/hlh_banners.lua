@@ -100,7 +100,7 @@ local function parseLines(payload)
         and r and g and b and r <= 1 and g <= 1 and b <= 1 and #(f.title or "") <= MAX_TEXT and #(f.sub or "") <= MAX_TEXT
         and not (f.title or ""):find("%c") and not (f.sub or ""):find("%c") and (f.ev == nil or #f.ev <= 32) and (f.grp == nil or GROUPS[f.grp])
       if not ok then return nil end   -- a payload with one bad line is refused whole
-      out[#out + 1] = { id = f.id, img = f.img, kind = f.kind, c = { r, g, b }, title = f.title or "", sub = f.sub or "", ev = f.ev, grp = f.grp }
+      out[#out + 1] = { id = f.id, img = f.img, kind = f.kind, c = { r, g, b }, title = f.title or "", sub = f.sub or "", ev = f.ev, grp = f.grp, silent = f.silent == "1" or nil }
     end
   end
   return out
@@ -134,11 +134,6 @@ local DEFAULTS = { lang = "auto", units = "kmh", scale = 1.0, sound = 100, siren
 -- glyph: 2 = the text from one atlas picture of letters, 1 = one picture per letter, 0 = DirectWrite (to compare); info: 1 = a line of numbers under the banners (what the app and the game do);
 -- rows: banners per column before a new column starts (1.7: 8 = vertical, one column top to bottom; 1 = horizontal, one row left to right: the «Orientación» button); reserve: 1 = the window has the room of what is on screen with its text out and one more banner (1.7; before, the whole grid), 0 = it fits what is drawn; hold: seconds info cards keep their text before folding
 store = safe(ac.storage, DEFAULTS) or DEFAULTS
-local VERSION = "2.0"
-if store.ver ~= VERSION then   -- 2.0: a new version leaves nothing of the old one behind: what an old version kept in the game's storage and this one does not know goes; the driver's choices stay
-  for key in pairs(store) do if DEFAULTS[key] == nil and key ~= "ver" then store[key] = nil end end
-  store.ver = VERSION
-end
 store.demo = 0   -- (no button turns it on any more: an install that left it on in an early version looped banners, blue flag included, on every server)
 local function limText(kmh, en)   -- the speed limit of a delta by speed (the contract sends km/h): in the driver's unit, a whole number
   return (en and "LIMIT " or "LIMITE ") .. (store.units == "mph" and (math.floor(kmh * 0.621371 + 0.5) .. " MPH") or (kmh .. " KM/H"))
@@ -153,14 +148,56 @@ local clock, demoT = 0, 0
 local moving = false   -- "Mover ventanas": one test banner in each window so the driver can find and drag it (no radio call); never saved, so it cannot stay on by mistake
 -- The banners are split in groups, each one its own window the driver moves, scales and switches on or off by itself: `flags` (the flag of the track, the winner: the main window), `alerts` (what is meant for
 -- THIS driver and urgent: blue flag, danger ahead, give the place back, penalties) and `info` (track limits, pit lane, restarts). A group whose window is not open puts its banners in the main one.
-local ALERT_IMG = { ["penalty"] = true, ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true, ["pit-soon"] = true, ["pit-now"] = true, ["swap-due"] = true }
-local INFO_IMG = { ["swap-count"] = true, ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["track-limits"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true, ["rolling-start"] = true }
+local ALERT_IMG = { ["penalty"] = true, ["flag-blue"] = true, ["give-back"] = true, ["danger-ahead"] = true, ["flag-black"] = true, ["flag-meatball"] = true, ["flag-bw"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["free-pass"] = true, ["wave-around"] = true, ["pit-soon"] = true, ["pit-now"] = true, ["swap-due"] = true, ["track-limits"] = true }   -- 2.0: track-limits is personal and carries MY count of cuts and what is left before the penalty: a capsule with its text, never a bare icon
+local INFO_IMG = { ["swap-count"] = true, ["lane-choice"] = true, ["single-file"] = true, ["pit-limit"] = true, ["drs-on"] = true, ["drs-off"] = true, ["pits-closed"] = true, ["pits-open"] = true, ["restart-lap"] = true, ["one-to-go"] = true, ["two-to-go"] = true, ["rolling-start"] = true }
 -- 1.7: a fourth window, `msgs`, for the banners that carry a long reason (a penalty, a drive-through): their text wraps there instead of making one giant capsule. Chosen by the icon, whatever `grp`
 -- the script sent (the hub of 1.6 sends grp=flags for a penalty).
-local MSG_IMG = { ["penalty"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true }
+local MSG_IMG = { ["penalty"] = true, ["drive-through-pass"] = true, ["drive-through-pits"] = true, ["frozen-order"] = true, ["form-up"] = true, ["lane-choice"] = true, ["single-file"] = true, ["swap-due"] = true }   -- (2.0: the instructions go to the director's box too, with their short sentence of what to do)
 local function groupOf(img) return MSG_IMG[img] and "msgs" or ALERT_IMG[img] and "alerts" or INFO_IMG[img] and "info" or "flags" end
 local function newGroup() return { stack = newStack(), entries = {}, colPos = {}, drawnAt = -1e9 } end   -- entries: what is drawn this frame; colPos: where each column glides to
-local groups = { flags = newGroup(), alerts = newGroup(), info = newGroup(), msgs = newGroup() }
+local groups = { flags = newGroup(), sec = newGroup() }   -- sec: the secondary row (opens as a capsule, folds to its icon, stays while it applies)   -- 2.0: one window for the track (Pista); the director's notices (penalties, drive-throughs, grp=msgs) go to the line under the delta window
+local dirLines, dirOpen, dirShown = {}, 0, nil   -- the director's notices of this frame, and how far the delta window's line has unfolded (0..1)
+local chipRow = { lines = {}, more = 0 }   -- what Pista cannot show as a capsule: up to 3 icons and "+N"
+local STATE_RANK = { ["flag-red"] = 5, ["flag-fcy"] = 4, ["flag-vsc"] = 3, ["flag-yellow"] = 2, ["flag-yellow2"] = 2, ["flag-white"] = 1, ["winner"] = 6 }   -- how grave a track state is: only the gravest gets a capsule
+local CRIT = { ["flag-black"] = true, ["flag-bw"] = true, ["flag-meatball"] = true }   -- personal and critical: never hidden, even past the two alerts
+-- a track-limits banner that COUNTS a cut (its text says how many are left) is as critical as a black flag: never folded, whatever else is out; "under review" is not (it is a notice, not a count)
+local function isCrit(l)
+  if CRIT[l.img] then return true end
+  if l.img ~= "track-limits" then return false end
+  local t = ((l.title or "") .. " " .. (l.sub or "")):upper()
+  return t:find("%d") ~= nil and not t:find("REVISI", 1, true) and not t:find("REVIEW", 1, true)   -- (a count in the text)
+end
+-- 2.0 Pista: ONE track state (the gravest), at most TWO alerts (a critical one always shows), and the rest as a row of up to 3 icons plus "+N".
+local overSeq, overN = {}, 0   -- the order in which the secondary lines arrived (by id)
+local function layout(lines)
+  local states, alerts, infos, crit = {}, {}, {}, {}
+  for _, l in ipairs(lines) do
+    local g = ALERT_IMG[l.img] and "alerts" or l.grp or groupOf(l.img)   -- (the icon wins over the script's grp: the hub sends track-limits as grp=info and pit-soon / pit-now / swap-due as grp=flags, which would fold them into chips)
+    if g == "alerts" then if isCrit(l) then crit[#crit + 1] = l else alerts[#alerts + 1] = l end
+    elseif g == "info" then infos[#infos + 1] = l else states[#states + 1] = l end
+  end
+  local top = 1
+  for i = 2, #states do if (STATE_RANK[states[i].img] or 1) > (STATE_RANK[states[top].img] or 1) then top = i end end
+  local shown, over = {}, {}
+  if states[top] then shown[1] = states[top] end
+  for i, l in ipairs(states) do if i ~= top then over[#over + 1] = l end end
+  local nal = math.max(2, #crit)
+  local ordered = {}
+  for _, l in ipairs(crit) do ordered[#ordered + 1] = l end
+  for _, l in ipairs(alerts) do ordered[#ordered + 1] = l end
+  for i, l in ipairs(ordered) do if i <= nal then shown[#shown + 1] = l else over[#over + 1] = l end end
+  for _, l in ipairs(infos) do over[#over + 1] = l end
+  local live = {}   -- 2.0: the secondary row shows the 3 NEWEST (in order of arrival, the newest at the right); the older ones are the "+N" and come back as a place frees up
+  for _, l in ipairs(over) do
+    live[l.id] = true
+    if not overSeq[l.id] then overN = overN + 1; overSeq[l.id] = overN end
+  end
+  for id in pairs(overSeq) do if not live[id] then overSeq[id] = nil end end
+  table.sort(over, function(a, b) return overSeq[a.id] < overSeq[b.id] end)
+  local chips = {}
+  for i = math.max(1, #over - 2), #over do chips[#chips + 1] = over[i] end
+  return shown, chips, math.max(0, #over - 3)
+end
 local incoming, incomingAt = nil, -1e9   -- the lines a game script sent, and when
 local aliveAt, langAt, lastLang, lastUnits = 0, 0, nil, nil
 local calls = { pending = {}, nextAt = 0, seen = {} }   -- the radio calls to play, one after another
@@ -207,11 +244,10 @@ local function manyLines(t)
 end
 
 local MOVE_TEXT = { es = { "VENTANA DE PRUEBA", "ARRASTRALA Y APAGA" }, en = { "TEST WINDOW", "DRAG IT, THEN TURN OFF" } }
-local function moveLines()   -- one per window (flags, alerts, info, msgs); they are not passed to queueCalls: moving makes no sound
+local function moveLines()   -- one per window (Pista, and a notice for the director's line); they are not passed to queueCalls: moving makes no sound
   local tx = MOVE_TEXT[store.lang == "en" and "en" or "es"]
   local function ln(id, img, c, grp) return { id = id, img = img, kind = "sticky", c = c, title = tx[1], sub = tx[2], ev = "move", grp = grp } end
-  return { ln("move-flags", "flag-yellow", { 1, 0.757, 0.027 }, "flags"), ln("move-alerts", "flag-blue", { 0.161, 0.475, 1 }, "alerts"), ln("move-info", "track-limits", { 0.361, 0.42, 0.753 }, "info"),
-           ln("move-msgs", "penalty", { 0.741, 0.741, 0.741 }, "msgs") }
+  return { ln("move-flags", "flag-yellow", { 1, 0.757, 0.027 }, "flags"), ln("move-msgs", "penalty", { 0.741, 0.741, 0.741 }, "msgs") }
 end
 
 local function demoLines(t)
@@ -255,7 +291,7 @@ local function queueCalls(lines)
     if seen[l.id] ~= key then
       seen[l.id] = key
       local siren = isPenalty(l) and store.siren > 0
-      if siren or store.sound > 0 then fresh[#fresh + 1] = { id = l.id, siren = siren, fanfare = l.img == "winner" and not siren } end
+      if not l.silent and (siren or store.sound > 0) then fresh[#fresh + 1] = { id = l.id, siren = siren, fanfare = l.img == "winner" and not siren } end
     end
   end
   -- 2.0: one sound per burst. Banners that arrive in the same payload (a flag and its penalty, the start of a caution) sound once each KIND: one siren if any is a penalty, one fanfare if the winner is there,
@@ -469,12 +505,18 @@ function script.update(dt)
     elseif c.fanfare then calls.nextAt = clock + 2.9; playFanfare()
     else calls.nextAt = clock + 0.4; playRadio() end
   end
-  local per = { flags = {}, alerts = {}, info = {}, msgs = {} }
+  local per, track = { flags = {} }, {}
+  dirLines = {}
   for _, l in ipairs(lines) do
-    local g = MSG_IMG[l.img] and "msgs" or l.grp or groupOf(l.img)
-    if clock - groups[g].drawnAt >= 0.5 then g = "flags" end   -- (its window is not open: the main one shows it)
-    per[g][#per[g] + 1] = l
+    local sgTxt = (tostring(l.title) .. " " .. tostring(l.sub)):lower()
+    local serving = stopgo and clock - stopgoAt < 1.0 and stopgo.acc > 0   -- (standing still in the pit lane with the clock running)
+    if serving and (l.id == "stopgo" or (l.img == "penalty" and sgTxt:find("stop & go", 1, true) and not (sgTxt:find("cumpl", 1, true) or sgTxt:find("served", 1, true)))) then   -- (2.0: once it is being served the delta window's clock says it; the text line and the notice that gave it would only repeat it. On the track they stay: they tell the driver to come in)
+    elseif MSG_IMG[l.img] or l.grp == "msgs" then dirLines[#dirLines + 1] = l else track[#track + 1] = l end
   end
+  per.flags, chipRow.lines, chipRow.more = layout(track)
+  per.sec = {}
+  for i, l in ipairs(chipRow.lines) do local c = {}; for kk, vv in pairs(l) do c[kk] = vv end; c.kind = "info"; per.sec[i] = c end   -- (every secondary line opens with what it means and folds to its small icon after 5 s, whatever its kind)
+  dirOpen = clamp(dirOpen + (#dirLines > 0 and 1 or -1) * dt / 0.35, 0, 1)
   for name, gr in pairs(groups) do
     gr.entries = stackUpdate(gr.stack, per[name], dt)
     for _, e in ipairs(gr.entries) do if not e.born then e.born = clock end end
@@ -484,8 +526,8 @@ function script.update(dt)
     aliveAt = clock
     if clock - groups.flags.drawnAt < 0.5 then   -- the payload says which windows are open (the script draws itself the banners of a group that is not, when the main one is not either)
       local open = {}
-      for _, name in ipairs({ "flags", "alerts", "info", "msgs" }) do if clock - groups[name].drawnAt < 0.5 then open[#open + 1] = name end end
-      if (clock - deltaDrawnAt < 0.5) or (delta and clock - deltaAt < 1.0) or (stopgo and clock - stopgoAt < 1.0) then open[#open + 1] = "delta" end
+      open[1] = "flags"
+      if (clock - deltaDrawnAt < 0.5) or (delta and clock - deltaAt < 1.0) or (stopgo and clock - stopgoAt < 1.0) or #dirLines > 0 then open[#open + 1] = "delta" end
       broadcast(KEY_ALIVE, table.concat(open, ","))
     end
   end
@@ -568,15 +610,6 @@ local function drawCapsule(e, k, x0)   -- at x0, the top-left of its place in th
     if c.pop == 1 and sc == 1 then i1, i2 = vec2(math.floor(i1.x + 0.5), math.floor(i1.y + 0.5)), vec2(math.floor(i2.x + 0.5), math.floor(i2.y + 0.5)) end   -- (at rest on whole pixels: a picture between pixels is drawn soft)
     safe(ui.drawImage, ip, i1, i2, rgbm(1, 1, 1, fade))
   end
-  if e.chip and tw <= 1 and sc == 1 then   -- 2.0: a secondary flag that has folded to its icon keeps a small "+N" chip (N = 1..4: the order in which the secondary flags came), so the icons can be told apart and counted
-    local cs = 13 * k
-    local c1 = vec2(p2.x - cs * 1.7 - 1, b2.y - cs * 0.8)   -- (inside the capsule: the column keeps its width)
-    ui.drawRectFilled(c1, c1 + vec2(cs * 1.7, cs), rgbm(0.047, 0.047, 0.055, 0.96 * fade), cs / 2)
-    safe(ui.drawRect, c1, c1 + vec2(cs * 1.7, cs), rgbm(col[1], col[2], col[3], fade), cs / 2, nil, 1)
-    local cclip = haveClip() and (pcall(ui.pushClipRect, c1, c1 + vec2(cs * 1.7, cs), true))
-    drawGlyphText(c1.x + cs * 0.12, c1.y + cs * 0.1, "+" .. e.chip, "s", 9.5 * k, rgbm(1, 1, 1, fade), 1e9, cclip)
-    if cclip then ui.popClipRect() end
-  end
   if tw > 1 and sc == 1 then   -- the text, inside its own clip: nothing is ever drawn outside the panel (without a clip it is drawn only once the panel is fully open)
     local t1 = p1 + vec2((PAD + BADGE + GAP) * k, 0)
     local t2 = vec2(p2.x - 4, p2.y)
@@ -593,21 +626,18 @@ local function drawCapsule(e, k, x0)   -- at x0, the top-left of its place in th
   end
 end
 
-local function drawGroup(name, dt)
+local SEC_K = 0.62
+local flagsExtra = 0   -- the room the main group kept for one more banner, when the secondary row goes in between
+local function drawGroup(name, dt, rowsOverride)
   local gr = groups[name]
   local entries, colPos = gr.entries, gr.colPos
   gr.drawnAt = clock
   stat.winCalls = stat.winCalls + 1
-  local k = store.scale
+  local k0 = store.scale
+  local k = name == "sec" and k0 * SEC_K or k0   -- (the secondary row is drawn smaller: small icons, and the text of what each means while it is open)
   local x0 = ui.getCursor()
-  local rows = math.max(1, store.rows or 8)
+  local rows = rowsOverride or math.max(1, store.rows or 8)
   local slot = (CAPH + 8) * k
-  if name == "flags" then   -- 2.0: the first banner of the main window is THE flag; the others (up to 4) are secondary: once folded to their icon each carries its chip +1, +2, +3, +4
-    local n = 0
-    for i, e in ipairs(entries) do
-      if i > 1 and e.cap.w < 0.02 and e.cap.s ~= "close" then n = n + 1; e.chip = math.min(n, 4) else e.chip = nil end
-    end
-  end
   -- A column is as wide as its widest capsule as drawn this frame; when all capsules fold to icons it occupies only an icon's width (~56-70 px)
   -- and the next column glides smoothly to sit right beside it, leaving no awkward empty void. A capsule with a wrapped reason is taller: the ones under it move down.
   local ci, acc, colH = 0, 0, 0
@@ -622,11 +652,26 @@ local function drawGroup(name, dt)
     local y = 0
     for i = first, last do drawCapsule(entries[i], k, x0 + vec2(p, y)); y = y + (capH(entries[i].line) + 8) * k end
     colH = math.max(colH, y)
-    acc = acc + colW + (colW > 0 and 10 * k or 0)
+    acc = acc + colW + (colW > 0 and (name == "sec" and 2 or 10) * k or 0)   -- (the icons of the secondary row sit close)
   end
   for j = ci + 1, #colPos do colPos[j] = nil end
   local width = math.max(acc, 60 * k, 300 * k * (#entries == 0 and 1 or 0))
   local needH = math.max(colH, slot)
+  local chipH = 0
+  if name == "sec" and chipRow.more > 0 then   -- the secondary row holds 3 lines: what does not fit is "+N" at its end
+    local k = k0
+    local cs = 34 * k * SEC_K
+    local cx, cy = x0.x + acc + 2, x0.y
+    do
+      local t = "+" .. chipRow.more
+      local pw, ph = (#t * ADV * 12 + 14) * k, 22 * k
+      ui.drawRectFilled(vec2(cx, cy + (cs - ph) / 2), vec2(cx + pw, cy + (cs + ph) / 2), rgbmO(1, 1, 1, 1), ph / 2)
+      drawGlyphText(cx + 7 * k, cy + (cs - ph) / 2 + (ph - 12 * k) / 2, t, "s", 12 * k, rgbmO(0.06, 0.06, 0.07, 1), 1e9, false)
+      cx = cx + pw + 6 * k
+    end
+    chipH = cs + 8 * k
+    width = math.max(width, cx - x0.x)
+  end
   if store.reserve == 1 then
     -- A banner drawn outside the window's rectangle is cut by the game until the window has grown, so a new banner could open (0.55 s) unseen and appear all at once: the window has the room of
     -- what is on screen with its text out, plus one more banner (where the next one opens); its size does not follow the unfolding text. 1.7: no longer the room of the whole grid (8 banners in two
@@ -641,6 +686,11 @@ local function drawGroup(name, dt)
       local cols = math.ceil((#entries + 1) / rows)
       width, needH = cols * fullW + (cols - 1) * 10 * k, colH + slot
     end
+  end
+  needH = math.max(needH, colH + chipH)
+  if name == "flags" then   -- (2.0: the secondary row sits right under the last banner; the room kept for the next one goes under that row, not between the two)
+    flagsExtra = (#groups.sec.entries > 0) and math.max(0, needH - colH - 6 * k0) or 0
+    if flagsExtra > 0 then needH = colH + 6 * k0 end
   end
   ui.setCursor(x0 + vec2(0, needH))
   ui.dummy(vec2(width, 2))
@@ -673,7 +723,7 @@ local function deltaDemo(t)   -- (shown while the script sends nothing, so the w
   return { d = d, n = d < -0.2 and (ph > 18 and 2 or 1) or 0, sec = math.floor(ph / 24 * 20) % 20 + 1, tol = 0.2, cap = 0.8, v = 62, res = table.concat(res), j = d, lim = 0, need = 2 }
 end
 local SG_COL = { 0.95, 0.45, 0.15 }
-local function renderDelta(x0, allowDemo)
+local function renderClock(x0, allowDemo)
   local k = store.scale
   local vsc = delta and clock - deltaAt < 1.0 and delta or nil
   local sg = stopgo and clock - stopgoAt < 1.0 and stopgo or nil
@@ -741,8 +791,40 @@ local function renderDelta(x0, allowDemo)
   return W, Hh
 end
 
+-- 2.0: the director's box under the delta (the clock): up to DIR_MAX notices AT ONCE, one under the other (each its own capsule, no rotation), unfolding downwards when there is one and gone when there is none
+local DIR_MAX = 3
+local function renderDelta(x0, allowDemo)
+  local k = store.scale
+  local W, Hh = renderClock(x0, allowDemo)
+  local n = #dirLines
+  if n == 0 and dirOpen <= 0 then return W, Hh end
+  local list = {}
+  if n > 0 then for i = 1, math.min(DIR_MAX, n) do list[i] = dirLines[i] end; dirShown = list else list = dirShown or {} end   -- (while it folds away it keeps drawing the last ones)
+  if #list == 0 then return W, Hh end
+  local hs, H = {}, 0
+  for i, l in ipairs(list) do hs[i] = (30 + SUB_LH * #subLines(l) + 2) * k; H = H + hs[i] + (i > 1 and 4 * k or 0) end
+  local y0 = x0 + vec2(0, Hh > 0 and Hh + 6 * k or 0)
+  local e = easeOut(dirOpen)
+  local clip = haveClip() and (pcall(ui.pushClipRect, y0, y0 + vec2(W, H * e), true))
+  local yy = 0
+  for i, l in ipairs(list) do
+    local subs, c, top = subLines(l), l.c, y0 + vec2(0, yy)
+    ui.drawRectFilled(top, top + vec2(W, hs[i]), rgbmO(0, 0, 0, 0.72 * e), 8 * k)
+    ui.drawRectFilled(top, top + vec2(4 * k, hs[i]), rgbmO(c[1], c[2], c[3], e), 2 * k)
+    drawLine(top.x + 14 * k, top.y + glyphY(8, 14) * k, top.y + 5 * k, l.title, "t", 14 * k, rgbmO(1, 1, 1, e), 1e9, clip, true)
+    for j2, t in ipairs(subs) do
+      local dy = (j2 - 1) * SUB_LH
+      drawLine(top.x + 14 * k, top.y + (glyphY(26 + dy, SUB)) * k, top.y + (24 + dy) * k, t, "s", SUB * k, rgbmO(0.68, 0.71, 0.76, e), 1e9, clip, true)
+    end
+    yy = yy + hs[i] + 4 * k
+  end
+  if clip then ui.popClipRect() end
+  return W, (Hh > 0 and Hh + 6 * k or 0) + H * e
+end
+
 function script.windowBanners(dt)
   drawGroup("flags", dt)
+  if #groups.sec.entries > 0 then drawGroup("sec", dt, 1); if flagsExtra > 0 then ui.dummy(vec2(1, flagsExtra)) end end   -- (the secondary row, under Pista: horizontal)
   if clock - deltaDrawnAt >= 0.5 then
     local cur = ui.getCursor()
     local x0 = cur + vec2(0, 6 * store.scale)
@@ -753,9 +835,6 @@ function script.windowBanners(dt)
     end
   end
 end
-function script.windowAlerts(dt) drawGroup("alerts", dt) end
-function script.windowInfo(dt) drawGroup("info", dt) end
-function script.windowMessages(dt) drawGroup("msgs", dt) end
 
 function script.windowDelta(dt)
   deltaDrawnAt = clock
@@ -798,4 +877,4 @@ function script.windowSettings(dt)
 end
 
 if _G.__HLH_TEST then _G.__hlh = { limText = limText, parseDelta = parseDelta, groups = groups, groupOf = groupOf, atlasCodeAt = atlasCodeAt, glyphUV = glyphUV, stat = stat, glyphY = glyphY, codepoints = codepoints, pickSet = pickSet, quadSize = quadSize, glyphWidth = glyphWidth, capStep = capStep, newCap = newCap, newStack = newStack, stackUpdate = stackUpdate, parseLines = parseLines, store = store, calls = calls, audio = audio, isPenalty = isPenalty, menu = menu, playSiren = playSiren,
-                                    KEYS = { KEY_LINES, KEY_LANG, KEY_ALIVE, KEY_UNITS }, cycle = cycle, wrapSub = wrapSub, fullWidth = fullWidth, capWidth = capWidth, demoLines = demoLines, HOLDS = HOLDS } end
+                                    KEYS = { KEY_LINES, KEY_LANG, KEY_ALIVE, KEY_UNITS }, cycle = cycle, wrapSub = wrapSub, fullWidth = fullWidth, capWidth = capWidth, demoLines = demoLines, HOLDS = HOLDS, layout = layout, chipRow = chipRow, dirCount = function() return #dirLines end } end
